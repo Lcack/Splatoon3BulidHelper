@@ -13,9 +13,13 @@ const {resolve}=require('node:path');
   p.on('dialog',d=>d.accept());
   p.on('pageerror',e=>errors.push(e.message));
   const click=s=>p.locator(s).first().click();
+  async function visitTrends(){
+    if(await p.locator('#navToggle').isVisible())await click('#navToggle');
+    if(!await p.locator('[data-view=calc-trends]').isVisible())await click('[data-group=tools]');
+    await click('[data-view=calc-trends]');
+  }
   await p.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
-  await click('[data-group=tools]');
-  await click('[data-view=calc-trends]');
+  await visitTrends();
   const check=await p.evaluate(()=>{
     const {rows,slugs,aliases}=SENDOU_BUILDS,ids=new Set(rows.flatMap(r=>r[0]));
     if(!GAME_DATA.weapons.every(w=>ids.has(aliases[w.id]??w.id)))throw Error('missing weapon');
@@ -44,7 +48,7 @@ const {resolve}=require('node:path');
       const ids=await p.locator('.bt-card').first().locator('.sc img').evaluateAll(imgs=>imgs.map(img=>img.src.split('/').pop().slice(0,-4)));
       await click('[data-build="0"][data-to="b"]');
       assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.splat3_build_v3).b.flat()),ids);
-      await click('[data-view=calc-trends]');
+      await visitTrends();
     }
   }
   await click('#btFind');
@@ -139,8 +143,7 @@ const {resolve}=require('node:path');
       [[0],0,0,'ABCAABCCBDDE'],       // B pair split across two pieces
     ];
   });
-  if(!await p.locator('[data-view=calc-trends]').isVisible())await click('[data-group=tools]');
-  await click('[data-view=calc-trends]');
+  await visitTrends();
   const by=(key,i)=>'[data-'+key+'="'+i+'"]';
   const choose=async items=>{
     await click(by('slot',0));
@@ -159,7 +162,7 @@ const {resolve}=require('node:path');
   assert.equal(await p.locator('.bt-card .bt-modes img').count(),3);
   await click('#btFind');
   assert.equal(await p.locator('[data-fc^=sub] img:not([src*=Unknown])').count(),3);
-  await click('[data-view=calc-trends]');
+  await visitTrends();
   await click('[data-panel=query]');
   await choose([0,-2,-2,-1]);
   const pieces=()=>p.locator('[data-piece]').evaluateAll(els=>Object.fromEntries(els.map(el=>[el.dataset.piece,[el.querySelector('b').innerText,el.querySelector('.bt-share').innerText]])));
@@ -173,7 +176,7 @@ const {resolve}=require('node:path');
   assert.deepEqual(await p.locator('.bt-piece.match').first().locator('img').evaluateAll(imgs=>imgs.map(img=>img.src.split('/').pop().slice(0,-4))),await p.evaluate(()=>[0,1,1,4].map(i=>GAME_DATA.wheel[i])));
   await click('#btFind');
   assert.equal(await p.locator('[data-fc] img:not([src*=Unknown])').count(),4);
-  await click('[data-view=calc-trends]');
+  await visitTrends();
   await choose([-1,0,0,0]);
   assert.deepEqual(await pieces(),{BAAA:['5','100.0%'],AAAA:['5','100.0%'],CAAA:['5','100.0%']});
   await choose([-2,-2,-2,-2]);

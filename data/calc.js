@@ -1490,6 +1490,7 @@
   }
 
   var seedTab = 'list';
+  const seedTabs = ['list','timeline','fastest','plan'];
   var seedMode = 'predict';
   var seedReverse = false;
 
@@ -1508,8 +1509,12 @@
     if (seedTab === 'list') updateSeed();
     else if (seedTab === 'timeline') {
       if (window.SEED_TIMELINE) window.SEED_TIMELINE.render(out, currentSeedState());
+      else out.innerHTML = '<div class="hint">时间线模块未加载。</div>';
+    } else if (seedTab === 'fastest') {
+      renderFastest(out,currentSeedState());
     } else if (seedTab === 'plan') {
       if (window.SEED_PLANNER) window.SEED_PLANNER.render(out, currentSeedState());
+      else out.innerHTML = '<div class="hint">路线模块未加载。</div>';
     }
   }
 
@@ -1518,7 +1523,8 @@
     saveSeedUi();
     /* 起始槽位 / 技能槽数量只对「显示所有结果」和「时间线」有意义 */
     var sw = $('#csStartWrap'), sl = $('#csSlotsWrap');
-    var hide = (t === 'plan');
+    var hide = (t === 'plan' || t === 'fastest');
+    $('#csFastControls').hidden = t !== 'fastest';
     $('#csDirection').style.display = hide ? 'none' : '';
     if (sw) sw.style.display = hide ? 'none' : '';
     if (sl) sl.style.display = hide ? 'none' : '';
@@ -1526,19 +1532,10 @@
     if (goBtn) goBtn.style.display = hide ? 'none' : '';
     $$('#csTabs .tab').forEach(function (x) { x.classList.remove('on'); });
     $$('#csTabs .tab').forEach(function (x) { if (x.dataset.stab === t) x.classList.add('on'); });
-    var out = $('#csOut');
-    if (!out) return;
-    if (applyDefault) {
+    if (applyDefault || t === 'fastest') {
       setSeedDrinks(t === 'list' ? [] : G.wheel.slice());
     }
-    if (t === 'list') updateSeed();
-    else if (t === 'timeline') {
-      if (window.SEED_TIMELINE) window.SEED_TIMELINE.render(out, currentSeedState());
-      else out.innerHTML = '<div class="hint">时间线模块未加载。</div>';
-    } else if (t === 'plan') {
-      if (window.SEED_PLANNER) window.SEED_PLANNER.render(out, currentSeedState());
-      else out.innerHTML = '<div class="hint">路线模块未加载。</div>';
-    }
+    refreshSeedView();
   }
 
   function switchSeedMode(m) {
@@ -1663,6 +1660,132 @@
       base=advance(base);
     }
     return best;
+  }
+
+  // 单件路线只共享同一起点、品牌和饮料池的抽取结果。每种技能和目标数量独立求最优。
+  const fastOptions={chunks:true,anySlot:false,scan:40};
+
+  function fastControlsHtml(){
+    const {chunks,anySlot,scan}=fastOptions;
+    return '<div id="csFastControls" hidden>'+
+      '<div class="grp"><label for="csFastScan">'+lang('最多更新种子步数','Max seed advances')+'</label>'+
+      '<input type="number" id="csFastScan" min="0" max="10000" step="1" value="'+scan+'"></div>'+
+      '<div class="fl-chunk-controls"><label class="switchline"><span class="sw">'+
+      '<input type="checkbox" id="csFastChunks"'+(chunks?' checked':'')+'><span class="sl"></span></span>'+
+      lang('允许使用碎片','Allow chunks')+'</label>'+
+      '<select id="csFastSlot" aria-label="'+lang('碎片槽位','Chunk slots')+'"'+(chunks?'':' hidden')+'>'+
+      '<option value="first">'+lang('仅首槽','First slot')+'</option><option value="all"'+(anySlot?' selected':'')+'>'+
+      lang('全部槽位','All slots')+'</option></select></div></div>';
+  }
+
+  function bindFastControls(){
+    const input=$('#csFastScan');
+    input.oninput=()=>{
+      if(input.value==='')return;
+      const scan=Math.max(+input.min,Math.min(+input.max,Math.floor(input.valueAsNumber)));
+      if(scan!==input.valueAsNumber)input.value=scan;
+      if(scan===fastOptions.scan)return;
+      fastOptions.scan=scan;
+      refreshSeedView();
+    };
+    input.onblur=()=>{input.value=fastOptions.scan;};
+    input.onkeydown=e=>{if(e.key==='Enter')input.blur();};
+    $('#csFastChunks').onchange=e=>{
+      fastOptions.chunks=e.target.checked;
+      $('#csFastSlot').hidden=!fastOptions.chunks;
+      refreshSeedView();
+    };
+    $('#csFastSlot').onchange=e=>{fastOptions.anySlot=e.target.value==='all';refreshSeedView();};
+  }
+
+  function renderFastest(out,st){
+    if(!st.brandId || st.seed==null){
+      out.innerHTML='<div class="hint">'+lang('请选择装备并填写当前种子。','Select gear and enter its current seed.')+'</div>';
+      return;
+    }
+    const gear=window.GEAR_DATA?.load().gear[st.gearKey];
+    const {chunks,anySlot,scan}=fastOptions;
+    const shared={rolls:new Map(),fest:GEAR_DATA.isFest(gear),penalty:window.chunkPenalty()};
+    const allow=chunks && (anySlot?'all':true);
+    const routes=[];
+    const skill=id=>skillIcon(id,20)+esc(english()?skillFullName(id):skillName(id));
+    const seedText=s=>'0x'+s.toString(16).padStart(8,'0');
+    const slotCount=gear?.subSlots ?? gear?.subs?.length;
+    const saved=gear && gear.seed===st.seed;
+    function steps(route){
+      let seed=route.seedAfter, pos=route.advance, copies=0;
+      const line=(action,result)=>'<li><span>'+action+'</span><span class="cs-fast-result">'+result+'</span>'+
+        '<b class="mono" title="'+seedText(seed)+'">'+seedPosition(pos)+'</b></li>';
+      let html=pos?line(lang('先推进 '+pos+' 步','Advance '+pos+' steps'),'<span class="mono">'+seedText(seed)+'</span>'):'';
+      for(const s of route.steps){
+        let action;
+        if(s.t==='draw'){
+          const roll=nextRoll(seed,st.brandId,s.drink);
+          seed=roll.seed;
+          pos+=roll.steps;
+          action=s.drink?skill(s.drink)+lang('饮料',' drink'):lang('不喝饮料','No drink');
+        }else{
+          const amount=(shared.fest?3:10)*(1+copies);
+          action=lang('用 '+amount+' 个碎片','Use '+amount+' chunks');
+          if(s.t==='chunk_replace')action+=lang('替换',' to replace ')+skill(s.replace);
+        }
+        html+=line(action,skill(s.skill));
+        if(s.skill===route.targetSubs[0])copies++;
+      }
+      return '<ol>'+html+'</ol>';
+    }
+    function panel(size){
+      const ranked=[];
+      for(const id of G.wheel){
+        const target=Array(size).fill(id);
+        const r=searchRoute(st.seed,st.brandId,target,allow,scan,st.drinks,false,[],shared);
+        if(r)ranked.push({...r,targetSubs:target});
+      }
+      ranked.sort(compareRoutes);
+      const warning=slotCount!=null && slotCount<size?
+        '<span class="cs-fast-warning">'+lang('仅'+slotCount+'个小技能槽，需先扩槽','Only '+slotCount+' slots. Unlock more first.')+'</span>':'';
+      const header='<div class="cs-fast-head"><h3>0.'+size+'</h3><span>'+lang('需更新','Advance')+
+        '</span><span title="'+lang('次数按喝饮料抽取的次数计算','Counts drink-assisted rolls')+'">'+lang('饮料','Drinks')+
+        '</span><span>'+lang('碎片','Chunks')+'</span><span>'+lang('代价','Cost')+'</span>'+warning+'</div>';
+      const rows=ranked.map((r,i)=>{
+        const index=routes.push(r)-1;
+        const id=r.targetSubs[0];
+        const cost=+r.cost.toFixed(2);
+        const tie=r.cost===ranked[0].cost;
+        const drinks=Object.entries(r.drinkCount).map(([d,n])=>
+          '<span title="'+esc(skillFullName(d))+' × '+n+'">'+skillIcon(d,20)+(n>1?'×'+n:'')+'</span>').join('');
+        return '<details class="cs-fast-route" data-skill="'+id+'" data-cost="'+cost+'"'+(i?'':' open')+'>'+
+          '<summary><span class="cs-fast-name"><span class="cs-fast-icons">'+skillIcon(id,24).repeat(size)+'</span>'+
+          '<span>'+esc(english()?skillFullName(id):skillName(id))+'</span></span>'+
+          '<span class="cs-fast-advance">'+r.advance+lang(' 次','')+'</span>'+
+          '<span class="cs-fast-drinks">'+(drinks||'<span class="hint">'+lang('不喝','None')+'</span>')+'</span>'+
+          '<span class="cs-fast-chunks">'+(r.fragments?skillIcon(id,20)+'×'+r.fragments:'<span class="hint">—</span>')+'</span>'+
+          '<b'+(tie?' class="cs-fast-best"':'')+'>'+cost+'</b></summary>'+
+          '<div class="cs-fast-body">'+steps(r)+'<div class="frow"><span class="hint">'+
+          lang('饮料抽取 '+r.drinks+' 次 · 碎片 '+r.fragments,r.drinks+' drink rolls · '+r.fragments+' chunks')+'</span>'+
+          (gear?'<button type="button" class="primary" data-fast-add="'+index+'">'+lang('编辑并加入待完成','Edit and add to pending')+'</button>':'')+
+          '</div></div></details>';
+      }).join('');
+      return '<section data-fast-size="'+size+'">'+header+(rows||'<p class="hint">'+
+        lang('范围内没有可行路线，可增加预推进步数或放宽限制。','No route found. Increase the scan range or relax the filters.')+'</p>')+'</section>';
+    }
+    out.innerHTML='<div class="calc-note">'+lang('从空槽开始','Start with empty slots')+' · '+
+      (st.drinks.length?lang('比较所选饮料和不喝饮料的路线','Selected drinks and no drink'):lang('仅不喝饮料','No drinks'))+
+      '</div>'+(!saved?'<p class="hint">'+(gear?
+      lang('正在试算，装备库的种子与输入值不同。','Preview seed differs from the saved seed.'):
+      lang('此装备未录入装备库，仅供试算。','Preview only. Gear is not in your library.'))+'</p>':'')+
+      '<div class="cs-fast-grid">'+panel(2)+panel(3)+'</div>';
+    $$('[data-fast-add]',out).forEach(btn=>btn.onclick=()=>{
+      const g=GEAR_DATA.load().gear[st.gearKey];
+      if(!g || g.seed!==gear.seed || g.brand!==st.brandId){
+        refreshSeedView();
+        alert(lang('装备数据已变更，请重新选择装备。','Gear changed. Select the gear again.'));
+        return;
+      }
+      if(!saved && !confirm(lang('试算种子与装备库不同，制作时可能无法同步种子。仍要加入吗？',
+        'Preview and saved seeds differ. Seed sync may fail. Add anyway?')))return;
+      showAddTodoDialog({...routes[+btn.dataset.fastAdd],gear:{...g,seed:st.seed}});
+    });
   }
 
   /* ================= 最优装备筛选 ================= */
@@ -2277,11 +2400,13 @@
       '<div class="grp" id="csStartWrap"><label>起始槽位</label><input type="number" id="csStart" value="0" min="0" max="10000" style="width:80px"></div>' +
       '<div class="grp" id="csSlotsWrap"><label>技能槽数量</label><input type="number" id="csSlots" value="10" min="1" max="20" style="width:70px"></div>' +
       '<button class="primary" id="csGo">刷新</button>' +
+      fastControlsHtml() +
       '<span class="hint" id="csHint"></span>' +
       '</div>' +
       '<div class="tabs" id="csTabs" style="margin:4px 0 0">' +
       '<div class="tab' + (seedTab === 'list' ? ' on' : '') + '" data-stab="list">显示所有结果</div>' +
       '<div class="tab' + (seedTab === 'timeline' ? ' on' : '') + '" data-stab="timeline">时间线</div>' +
+      '<div class="tab' + (seedTab === 'fastest' ? ' on' : '') + '" data-stab="fastest">'+lang('最快技能组合','Fastest ability combos')+'</div>' +
       '<div class="tab' + (seedTab === 'plan' ? ' on' : '') + '" data-stab="plan">获取特定技能</div>' +
       '<button type="button" class="ghost" id="csSeedHistory" aria-haspopup="dialog" aria-controls="seedHistory">'+
         lang('装备种子历史','Gear seed history')+'</button>' +
@@ -2292,22 +2417,15 @@
       '<div id="csFilter" style="display:none"></div><div id="csRecover" hidden></div>';
 
     renderFilter();
-    (function(){
-      var hide = (seedTab === 'plan');
-      var sw = $('#csStartWrap'), sl = $('#csSlotsWrap');
-      if (sw) sw.style.display = hide ? 'none' : '';
-      if (sl) sl.style.display = hide ? 'none' : '';
-      var gb = $('#csGo');
-      if (gb) gb.style.display = hide ? 'none' : '';
-    })();
     $('#csSeedHistory').onclick = () => SEED_SYNC.openHistory($('#csGear').value);
     $('#csGo').addEventListener('click', function () { refreshSeedView(); });
+    bindFastControls();
     $('#csSeed').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { saveSeedUi(); refreshSeedView(); }
     });
     $('#csSeed').addEventListener('input', function () {
       saveSeedUi();
-      if (seedTab === 'plan') refreshSeedView();
+      if (seedTab === 'plan' || seedTab === 'fastest') refreshSeedView();
     });
     $$('#csDirection button').forEach(b=>b.onclick=()=>{
       setSeedDirection(b.dataset.direction==='reverse');
@@ -2378,13 +2496,14 @@
     if (selected) {
       $('#csStart').value = ui.start || 0;
       $('#csSlots').value = ui.slots || 10;
-      if (['list', 'timeline', 'plan'].includes(ui.tab)) seedTab = ui.tab;
+      if (seedTabs.includes(ui.tab)) seedTab = ui.tab;
     }
 
     $$('#csTabs .tab').forEach(function (t) {
       t.addEventListener('click', function () {
         if (seedTab === t.dataset.stab) {
           seedTab = null;
+          $('#csFastControls').hidden = true;
           $$('#csTabs .tab').forEach(function (x) { x.classList.remove('on'); });
           $('#csOut').innerHTML = '<div class="hint">已收起，点上面的标签重新显示。</div>';
           return;
@@ -2402,7 +2521,7 @@
     } catch (e) {}
     if (qmode === 'filter' && seedMode !== 'filter') seedMode = 'filter';
     switchSeedMode(seedMode);
-    switchSeedTab(qtab === 'timeline' || qtab === 'plan' ? qtab : (seedTab || 'list'), !!qtab || !selected);
+    switchSeedTab(seedTabs.includes(qtab) ? qtab : (seedTab || 'list'), !!qtab || !selected);
   }
 
   function currentSeedState() {

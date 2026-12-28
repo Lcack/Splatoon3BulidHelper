@@ -140,6 +140,116 @@ async function checkCheaperCombos(p) {
   await click('#atClose');
 }
 
+async function checkFastest(page){
+  const click=selector=>page.locator(selector).first().click();
+  await page.evaluate(()=>{
+    const g={slot:'head',name:'五分割帽',main:'MainInk_Save',brand:'B04',subs:[null,null,null],seed:0x12345678};
+    GEAR_DATA.save({gear:{'head:五分割帽':g,'head:样本':{...g,name:'样本',seed:0x16e1011c,subSlots:2}}});
+    localStorage.removeItem('splat3_seed_ui');
+    localStorage.setItem('splat3_chunk_penalty','5');
+  });
+  await page.reload();
+  await click('[data-view=calc-seed]');
+  await page.fill('#csGearSearch','五分割帽');
+  await click('#csGearList .gsearch-item');
+  await click('#csDrinkNone');
+  await click('[data-stab=fastest]');
+  assert.equal(await page.locator('#csDrinks .drinkchip.on').count(),14);
+  assert.equal(await page.locator('#csOptions input#csFastScan[type=number]').count(),1);
+  assert.ok(await page.evaluate(()=>$('#csFastScan').getBoundingClientRect().bottom <
+    $('#csFastChunks').closest('label').getBoundingClientRect().top));
+  assert.deepEqual(await page.locator('#csTabs .tab').evaluateAll(nodes=>nodes.map(n=>n.dataset.stab)),['list','timeline','fastest','plan']);
+  assert.ok(await page.locator('#csDirection').isHidden());
+  const best=n=>'[data-fast-size="'+n+'"] details:first-of-type';
+  const positions=n=>page.locator(best(n)+' li b').allTextContents();
+  assert.deepEqual(await positions(2),['+1','+3','+5']);
+  assert.deepEqual(await positions(3),['+2','+4','+5','+7']);
+  for(const n of [2,3]){
+    await click(best(n)+' summary');
+    assert.ok(await page.locator(best(n)+' ol').isHidden());
+    assert.equal(await page.innerText(best(n)+' .cs-fast-advance'),(n-1)+' 次');
+    assert.ok(await page.locator(best(n)+' .cs-fast-drinks').isVisible());
+    assert.equal(await page.innerText(best(n)+' .cs-fast-chunks'),'—');
+  }
+  assert.deepEqual(await page.locator(best(2)+' .cs-fast-drinks img').evaluateAll(
+    imgs=>imgs.map(img=>img.src.split('/').pop())),['SubSpec_Up.png','SpecialIncrease_Up.png']);
+  assert.match(await page.innerText(best(3)+' .cs-fast-drinks'),/×2/);
+  const initialSize=page.viewportSize();
+  for(const [width,height] of [[320,640],[390,844],[768,1024],[820,1180],[844,390],[1024,768],[1440,900]]){
+    await page.setViewportSize({width,height});
+    assert.equal(await page.locator('#navToggle').isVisible(),width<=920);
+    await page.evaluate(()=>{
+      const doc=document.documentElement;
+      if(doc.scrollWidth>doc.clientWidth)throw Error('Page overflow at '+innerWidth);
+      for(const section of document.querySelectorAll('[data-fast-size]')){
+        const head=section.querySelector('.cs-fast-head');
+        for(const summary of section.querySelectorAll('summary')){
+          if(summary.scrollWidth>summary.clientWidth)throw Error('Route overflow at '+innerWidth);
+          for(let i=1;i<5;i++){
+            const x=el=>el.children[i].getBoundingClientRect().left;
+            if(Math.abs(x(head)-x(summary))>1)throw Error('Misaligned route at '+innerWidth);
+          }
+        }
+      }
+    });
+  }
+  await page.setViewportSize({width:390,height:844});
+  await click('#navToggle');
+  if(!await page.locator('#subnav-tools').isVisible())await click('[data-group=tools]');
+  assert.ok(await page.locator('#subnav-tools').isVisible());
+  await click('[data-view=calc-seed]');
+  assert.equal(await page.getAttribute('#navToggle','aria-expanded'),'false');
+  assert.ok(await page.locator('#subnav-tools').isHidden());
+  await page.setViewportSize(initialSize);
+  if(!await page.locator(best(2)+' ol').isVisible())await click(best(2)+' summary');
+  await click(best(2)+' button');
+  await click('#atGo');
+  const item=await page.evaluate(()=>GEARS.at(-1));
+  assert.deepEqual(item.plan.subs,['JumpTime_Save','JumpTime_Save','']);
+  assert.deepEqual(item.steps.map(s=>s.t),['seed','drink','drink']);
+  assert.equal(item.steps[0].x,1);
+  assert.deepEqual(item.steps.slice(1).map(s=>s.d),['SubSpec_Up','SpecialIncrease_Up']);
+  await click('#csDrinkNone');
+  await click('label:has(#csFastChunks) .sl');
+  assert.ok(await page.locator('#csFastSlot').isHidden());
+  await page.fill('#csFastScan','0');
+  assert.equal(await page.locator('.cs-fast-route').count(),0);
+  await page.fill('#csFastScan','137');
+  // Independent minimum for natural rolls. Compare every skill with its first consecutive run.
+  await page.evaluate(()=>{
+    const seq=CALC.rollSequence(0x12345678,'B04',null,140).map(r=>r.skill);
+    for(const n of [2,3]){
+      const expected=new Map();
+      for(let i=0;i<=137;i++){
+        const id=seq[i];
+        if(!expected.has(id) && seq.slice(i,i+n).every(x=>x===id))expected.set(id,i+n);
+      }
+      const rows=[...document.querySelectorAll('[data-fast-size="'+n+'"] details')];
+      if(rows.length!==expected.size||rows.some((r,i)=>expected.get(r.dataset.skill)!==+r.dataset.cost ||
+        (i>0 && +rows[i-1].dataset.cost>+r.dataset.cost)))throw Error('Incorrect minimum for 0.'+n);
+    }
+  });
+  await click('label:has(#csFastChunks) .sl');
+  await page.selectOption('#csFastSlot','all');
+  assert.match(await page.textContent('[data-fast-size="3"] [data-skill=HumanMove_Up]'),/碎片 30/);
+  const runSummary='[data-fast-size="3"] [data-skill=HumanMove_Up] summary';
+  assert.equal(await page.innerText(runSummary+' .cs-fast-drinks'),'不喝');
+  assert.match(await page.innerText(runSummary+' .cs-fast-chunks'),/×30/);
+  assert.match(await page.getAttribute(runSummary+' .cs-fast-chunks img','src'),/HumanMove_Up\.png$/);
+  await page.fill('#csSeed','');
+  assert.equal(await page.locator('.cs-fast-route').count(),0);
+  await page.fill('#csGearSearch','样本');
+  await click('#csGearList .gsearch-item');
+  assert.equal(await page.locator('[data-fast-size="3"] .cs-fast-warning').count(),1);
+  assert.equal(await page.getAttribute(best(3),'data-cost'),'3');
+  await click(best(3)+' button');
+  await click('#atGo');
+  assert.deepEqual(await page.evaluate(()=>GEARS.at(-1).plan.subs),Array(3).fill('RespawnSpecialGauge_Save'));
+  await click('[data-stab=timeline]');
+  assert.ok(await page.locator('#csDirection').isVisible());
+  assert.ok(await page.locator('#csFastControls').isHidden());
+}
+
 async function check(page) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -441,6 +551,7 @@ async function check(page) {
   await click('#todoDrinkFilter [data-drink="HumanMove_Up"]');
   assert.deepEqual(await totals(), [3, 1, 0]);
   await checkCheaperCombos(page);
+  await checkFastest(page);
   assert.deepEqual(errors, []);
 }
 
