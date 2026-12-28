@@ -10,6 +10,7 @@ async function test(p){
   p.setDefaultTimeout(5000);
   const click=sel=>p.locator(sel).first().click();
   const nav=v=>click('[data-view="'+v+'"]');
+  await p.route('**/personal/*',request=>request.abort());
   await p.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
   assert.equal(await p.locator('.view.active').getAttribute('id'),'view-home');
   await p.evaluate(()=>{

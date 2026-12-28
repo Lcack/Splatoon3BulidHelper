@@ -1068,12 +1068,19 @@
       const start=r.advance?lang('推进 '+r.advance+' 次','advance '+r.advance):lang('直接开始','start now');
       return skillIcon(r.skill,18)+esc(english()?I18N.skill(r.skill):skillName(r.skill))+' 0.'+r.n+' ('+start+')';
     });
-    const routes=alternatives.map((r,i)=>'<div>'+summary[i]+' · '+r.steps.map(s=>s.drink
-      ? skillIcon(s.drink,17)+esc(drinkLabel(s.drink)):lang('无饮料','No drink')).join(' → ')+'</div>').join('');
+    const label=id=>skillIcon(id,17)+esc(english()?skillFullName(id):skillName(id));
+    const routes=alternatives.map((r,i)=>{
+      const steps=r.steps.map(s=>{
+        const action=s.drink ? lang('喝','Drink ')+label(s.drink)+lang('饮料','')
+          : lang('不喝饮料','No drink');
+        return '<li><span>'+action+'</span> → <span>'+lang('获得','Get ')+label(s.skill)+'</span></li>';
+      }).join('');
+      return '<section><b>'+summary[i]+'</b><ol>'+steps+'</ol></section>';
+    }).join('');
     return '<details id="atAlternatives"><summary>'+lang('同件装备还能做','Other targets')+' · '+summary.join('　')+
       '</summary><p>'+lang('按当前种子、空槽起步，允许全部饮料，不用碎片。各列出 30 次推进内最快的一种其他目标。推进种子后需重新预测。',
       'Empty slots, all tickets, no chunks. Best other target per size within 30 advances. Recheck after advancing.')+
-      '</p>'+routes+'</details>';
+      '</p><div class="at-alt-routes">'+routes+'</div></details>';
   }
 
   function routeSteps(r,subs) {

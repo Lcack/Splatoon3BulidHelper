@@ -559,6 +559,11 @@ html:not([data-theme="light"]) img[src*="/Wsp_"]{filter:url(#specialInk)}
 #atAlternatives summary{cursor:pointer;color:var(--warn)}
 #atAlternatives p{color:var(--muted);margin:5px 0}
 #atAlternatives img{vertical-align:middle;margin-right:3px}
+.at-alt-routes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:8px}
+.at-alt-routes section{padding:8px 10px;background:var(--panel);border-radius:6px}
+.at-alt-routes ol{padding-left:1.5em;margin:4px 0 0}
+.at-alt-routes li::marker{color:var(--muted)}
+.at-alt-routes li span{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 #flSkills{gap:6px}
 #flSkills button{font:inherit;font-size:12px}
 #cbEffects{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
@@ -1172,8 +1177,17 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
     <div class="hint">回到变更前会一并还原这件装备后续的种子变更。所有记录随全站备份导出。</div>
   </div>
 </dialog>
+<script src="data/game_data.js?v=5"></script>
 <script src="personal/data.js" onerror="window.__noPersonalData=1"></script>
 <script>
+/* 发布版没有 personal/data.js。首次渲染及录入装备前，从公开装备表构建同格式的索引。 */
+if(typeof GEAR_INDEX === 'undefined'){
+  const slots = {head:'头',clothes:'身',shoes:'脚'};
+  window.GEAR_INDEX = Object.entries(GAME_DATA.gear)
+    .filter(([,g])=>g.source!=='Impossible')
+    .map(([id,g])=>({id,slot:slots[g.slot],name:g.name,file:id+' '+g.name+'.png'}))
+    .sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+}
 /* 个人数据缺失时用空表兜底，方便别人克隆后直接跑 */
 let GEARS = window.__GEARS_SEED || [];
 let DONE = window.__DONE_SEED || [];
@@ -2795,7 +2809,6 @@ render();
 if(location.hash === '#add') setTimeout(openPicker, 150);
 </script>
 <script src="data/lang_names.js"></script>
-<script src="data/game_data.js?v=5"></script>
 <script src="data/analyzer-data.js?v=1"></script>
 <script src="data/analyzer.js?v=2"></script>
 <script src="personal/baked-gear.js" onerror="window.__noBakedGear=1"></script>
@@ -2808,7 +2821,7 @@ if(location.hash === '#add') setTimeout(openPicker, 150);
 <script src="data/skill-picker.js?v=1"></script>
 <script src="data/summary-custom.js?v=1"></script>
 <script src="data/summary.js?v=1"></script>
-<script src="data/calc.js?v=37"></script>
+<script src="data/calc.js?v=38"></script>
 <script src="data/sendou-builds.js?v=20261222-all"></script>
 <script src="data/build-trends.js?v=3"></script>
 <script src="data/seed-sync.js?v=6"></script>

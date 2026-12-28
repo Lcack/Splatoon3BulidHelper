@@ -203,8 +203,17 @@ async function checkFastest(page){
   await page.setViewportSize(initialSize);
   if(!await page.locator(best(2)+' ol').isVisible())await click(best(2)+' summary');
   await click(best(2)+' button');
+  await click('#atAlternatives summary');
+  const alternatives=page.locator('#atAlternatives section');
+  assert.equal(await alternatives.count(),2);
+  const drink='喝SP减饮料 → 获得副强', natural='不喝饮料 → 获得副强';
+  assert.deepEqual(await alternatives.first().locator('li').allTextContents(),[drink,natural,drink]);
+  assert.deepEqual(await alternatives.last().locator('li').allTextContents(),[drink,natural]);
   await click('#atGo');
   const item=await page.evaluate(()=>GEARS.at(-1));
+  assert.equal(item.id,'Hed_CAP007');
+  assert.equal(item.file,'Hed_CAP007 五分割帽.png');
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem(STORE_KEY)).gears.at(-1).steps),item.steps);
   assert.deepEqual(item.plan.subs,['JumpTime_Save','JumpTime_Save','']);
   assert.deepEqual(item.steps.map(s=>s.t),['seed','drink','drink']);
   assert.equal(item.steps[0].x,1);
@@ -287,7 +296,10 @@ async function check(page) {
   };
   const lastPlan = () => page.evaluate(() => GEARS.at(-1).plan);
 
+  // 和公开部署一致，不加载本机的装备索引或个人数据。
+  await page.route('**/personal/*',request=>request.abort());
   await page.goto(pathToFileURL(resolve(__dirname, '../index.html')).href);
+  assert.equal(await page.evaluate(()=>GEAR_INDEX.length),870);
   assert.equal(await page.locator('#view-gearlib input[type=file],#btnGlImport').count(),0);
   await page.evaluate(() => GEAR_DATA.clear());
   await visit('gearlib');
