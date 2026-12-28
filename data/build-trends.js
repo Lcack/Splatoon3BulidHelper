@@ -258,6 +258,15 @@
       '<p class="bt-muted">'+t('✓ 之间相同，? 任意。两个小勾查 0.2（可拆三同），三个查 0.3。',
         'Checks match each other. ? is any. Two checked subs mean a pair, three a triple. Sub order is ignored.')+'</p>';
   }
+  function controls(main,subs,slot){
+    const target={main,subs:subs.filter(Boolean),slot};
+    return '<div class="bt-actions">'+(slot?'':'<div class="bt-status">'+GearTargets.badges(target,true)+'</div>')+'<button data-want="'+esc(JSON.stringify(target))+
+      '" title="添加待做技能组合" aria-label="添加待做技能组合">＋</button></div>';
+  }
+  root.addEventListener('click',e=>{
+    const btn=e.target.closest('[data-want]');
+    if(btn)GearTargets.editor(JSON.parse(btn.dataset.want));
+  });
   function comboResults(){
     const {list,total}=distribution();
     return '<div class="bt-head bt-subtitle"><b>'+fmt(total)+t(' 份配装匹配',' matching builds')+'</b><small>'+fmt(list.length)+t(' 种组合',' combinations')+'</small></div>'+
@@ -265,9 +274,9 @@
       (list[0]?.key.endsWith('?')?t('点开 0.2 查看第三格。',' Select a pair to explore third subs.'):'')+'</p>'+
       list.slice(0,query.limit).map(item=>{
         const {key:k,n,need}=item, [m,...s]=pieceKeys(k), selected=query.piece===k;
-        return '<button class="bt-rank bt-combo" data-piece="'+k+'" aria-pressed="'+selected+'">'+
+        return '<div class="bt-entry"><button class="bt-rank bt-combo" data-piece="'+k+'" aria-pressed="'+selected+'">'+
           comboHtml(m,s)+comboModes(item)+'<b>'+fmt(n)+'</b><span class="bt-share">'+pct(n,total)+'</span><span class="bt-track"><i style="width:'+100*n/list[0].n+'%"></i></span></button>'+
-          (selected && k.endsWith('?')?pairDetails(number(k[1]),n,need):'');
+          controls(m,s)+'</div>'+(selected && k.endsWith('?')?pairDetails(number(k[1]),n,need):'');
       }).join('')+(query.limit<list.length?'<button class="ghost" id="btShow">'+t('显示更多组合','More combinations')+'</button>':'')+
       (total?'':'<p>'+t('没有匹配的组合，试试将一个槽位改为 ?。','No matches. Try a wildcard.')+'</p>');
   }
@@ -287,9 +296,21 @@
     return '<div class="bt-pairs"><div class="bt-head"><b>'+t('第三个小技能','Third sub')+'</b><small>'+
       fmt(total)+t(' 份配装',' builds')+'</small></div>'+
       '<small>'+t('每种技能每套只计一次，比例可重叠。','Once per skill per build. Shares overlap.')+'</small>'+
-      counts.filter(c=>c.n).map(({i,n,spare})=>'<button data-third="'+i+'" aria-pressed="'+(query.third===i)+
+      counts.filter(c=>c.n).map(({i,n,spare})=>'<div class="bt-entry"><button data-third="'+i+'" aria-pressed="'+(query.third===i)+
         '" title="'+t('其中 '+fmt(spare)+' 份能单独留出这一格，不拆该技能的 0.2 或 0.3。',fmt(spare)+' builds can spare this sub without splitting its pairs or triples.')+'">'+
-        icon(i,20)+'<span>'+esc(en()?label(i):C.skillName(keys[i]))+'</span><b>'+fmt(n)+'</b><span>'+pct(n,total)+'</span></button>').join('')+'</div>';
+        icon(i,20)+'<span>'+esc(en()?label(i):C.skillName(keys[i]))+'</span><b>'+fmt(n)+'</b><span>'+pct(n,total)+'</span></button>'+
+        controls(need?pieceKeys(query.piece)[0]:null,[keys[skill],keys[skill],keys[i]])+'</div>').join('')+'</div>';
+  }
+  function rankDetails(skill,total){
+    const tabs=state.size===3?'':'<div class="seg bt-detail-switch">'+
+      ['主技能','第三个小技能'].map((text,i)=>'<button data-breakdown="'+i+'" class="'+(state.mainTab===!i?'on':'')+'">'+text+'</button>').join('')+'</div>';
+    if(state.size===2&&!state.mainTab)return tabs+pairDetails(skill,total);
+    const counts=keys.map((_,i)=>({i,n:0}));
+    for(const b of current.rows)if(supports(b,skill,state.size))for(const i of new Set(b.mains))counts[i].n++;
+    return tabs+'<div class="bt-pairs"><b>主技能占比</b><small>共 '+fmt(total)+' 份配装。同一主技能每套只计一次，各项可重叠。</small>'+
+      counts.filter(c=>c.n).sort((a,b)=>b.n-a.n).map(({i,n})=>'<div class="bt-entry"><div class="bt-main-line">'+icon(i,20)+
+        '<span>'+esc(C.skillName(keys[i]))+'</span><b>'+fmt(n)+'</b><span>'+pct(n,total)+'</span></div>'+
+        controls(keys[i],Array(state.size).fill(keys[skill]))+'</div>').join('')+'</div>';
   }
   function rankPanel(){
     const {rows}=current, size=state.size, filter=state.filter;
@@ -298,13 +319,13 @@
     order.sort((a,b)=>b.n-a.n || a.i-b.i);
     return '<div class="bt-head bt-subtitle"><b>'+t('小技能集中排行','Grouped subs')+'</b>'+
       '<div class="seg">'+[3,2].map(n=>'<button data-size="'+n+'" class="'+(size===n?'on':'')+'">0.'+n+'</button>').join('')+'</div></div>'+
-      '<p class="bt-muted">'+(size===3?t('九个小技能中至少三个相同。点技能筛选整套配装。','At least three copies among nine subs. Select to filter builds.'):
-        t('先凑三同，剩下两个相同。点开查看第三个小技能。','Pairs left after grouping triples. Select to see the third sub.'))+'</p>'+
-      order.filter(c=>c.n>0).map(({i,n})=>'<button class="bt-rank" data-rank="'+i+'" aria-pressed="'+(i===filter)+'">'+
+      '<p class="bt-muted">'+(size===3?t('九个小技能中至少三个相同。点开查看主技能占比。','At least three copies among nine subs. Select to filter builds.'):
+        t('先凑三同，剩下两个相同。点开查看主技能或第三个小技能占比。','Pairs left after grouping triples. Select to see the third sub.'))+'</p>'+
+      order.filter(c=>c.n>0).map(({i,n})=>'<div class="bt-entry"><button class="bt-rank" data-rank="'+i+'" aria-pressed="'+(i===filter)+'">'+
         '<span class="bt-set">'+[0,1,2].map(j=>j<size?icon(i):C.skillIcon('Unknown',22)).join('')+'</span>'+
-        '<span class="bt-rank-label">'+esc(en()?label(i):C.skillName(keys[i]))+(size===2?(filter===i?' ▴':' ▾'):'')+'</span><b>'+fmt(n)+'</b><span>'+pct(n,rows.length)+'</span>'+
+        '<span class="bt-rank-label">'+esc(en()?label(i):C.skillName(keys[i]))+(filter===i?' ▴':' ▾')+'</span><b>'+fmt(n)+'</b><span>'+pct(n,rows.length)+'</span>'+
         '<span class="bt-track"><i style="width:'+100*n/order[0].n+'%"></i></span></button>'+
-        (size===2 && filter===i?pairDetails(i,n):'')).join('')+
+        controls(null,Array(size).fill(keys[i]))+'</div>'+(filter===i?rankDetails(i,n):'')).join('')+
       (!order[0].n?'<p>'+t('没有符合的组合','No matches')+'</p>':'');
   }
   function renderPopular(){
@@ -326,7 +347,8 @@
     const bind=(attr,fn)=>root.querySelectorAll('[data-'+attr+']').forEach(btn=>btn.onclick=()=>fn(btn.dataset[attr]));
     const update=()=>{leftPanel();fullBuilds();};
     bind('size',s=>{state.size=+s;state.filter=-1;query.third=ANY;update();});
-    bind('rank',i=>{state.filter=state.filter===+i?-1:+i;query.third=ANY;update();});
+    bind('breakdown',i=>{state.mainTab=i==='0';query.third=ANY;update();});
+    bind('rank',i=>{state.mainTab=false;state.filter=state.filter===+i?-1:+i;query.third=ANY;update();});
     bind('third',i=>{query.third=query.third===+i?ANY:+i;update();});
     bind('piece',k=>{query.piece=query.piece===k?'':k;query.third=ANY;update();});
     bind('slot',j=>{query.slot=query.slot===+j?-1:+j;leftPanel();});
@@ -408,7 +430,7 @@
       const {n,tags}=item, {rows,slot}=cardRows(item);
       return '<article class="bt-panel bt-card"><div class="bt-head"><b>#'+(i+1)+'</b>'+modeIcons(tags,n)+'<span>'+fmt(n)+t(' 份',' builds')+' · '+pct(n,current.rows.length)+'</span></div>'+
         rows.map(([m,...s],j)=>'<div class="bt-piece'+((slot!=null?slot===j:state.filter>=0 && s.filter(id=>id===keys[state.filter]).length===state.size)?' match':'')+
-          '"><span>'+slots()[j]+'</span>'+comboHtml(m,s)+'</div>').join('')+
+          '"><span>'+slots()[j]+'</span>'+comboHtml(m,s)+controls(m,s,['head','clothes','shoes'][j])+'</div>').join('')+
         '<div class="bt-use">'+[1,2].map(n=>'<button class="ghost" data-build="'+i+'" data-to="'+(n===1?'a':'b')+'">'+t('带入配装 ','Use build ')+n+'</button>').join('')+'</div></article>';
     }).join('');
     $('#btCards').innerHTML=html+(state.limit<ranked.length?'<button id="btMore" class="ghost">'+t('显示更多','More builds')+'</button>':'');

@@ -31,7 +31,7 @@ async function test(p){
     const all=[];
     CALC.searchRoute(7,'B17',[w,w,w],'all',0,GAME_DATA.wheel,false,[],null,null,all);
     if(!all.some(r=>r.steps.length===4 && r.steps[0].skill===w && r.steps[1].skill===w &&
-       r.steps[2].t==='draw' && r.steps[3].t==='chunk_replace' && r.fragments===30 && r.cost===18))throw Error('30 chunks');
+       r.steps[2].t==='draw' && r.steps[3].t==='chunk_replace' && r.fragments===30 && r.cost===30 && r.drinks===2 && r.drinkKinds===2))throw Error('30 chunks');
     const sample=[[a,a,b,c],[b,a,c,d],[c,a,b,d]];
     localStorage.setItem('splat3_build_v3',JSON.stringify({a:sample,b:[[a,a,b,c],['ExSkillDouble',a,c,d],[c,a,b,d]]}));
     GEARS=[];
@@ -170,7 +170,7 @@ async function test(p){
     await click('.map-stop[data-go="'+view+'"]');
     assert.equal(await p.getAttribute('.view.active','id'),'view-'+view);
     if(view==='settings')assert.deepEqual(await p.locator('#view-settings h3').allTextContents(),
-      ['观星数据','数据备份','对局经验','路线偏好','主题 / Theme','SeedKey（自动计算新装备种子）','装备数量']);
+      ['观星数据','数据备份','对局经验','制作路线权重','主题 / Theme','SeedKey（自动计算新装备种子）','装备数量']);
     if(view==='library'||view==='done'){
       assert.ok(await p.evaluate(()=>{
         const block=$('.view.active .bar'),button=block.querySelector('.filter-actions>button');

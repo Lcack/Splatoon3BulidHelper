@@ -5,6 +5,66 @@ const {pathToFileURL} = require('node:url');
 const {resolve} = require('node:path');
 const {readFile} = require('node:fs/promises');
 
+async function partial(page){
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',d=>d.accept());
+  page.setDefaultTimeout(5000);
+  const click=s=>page.locator(s).first().click();
+  const nav=v=>click('[data-view="'+v+'"]');
+  const plus=()=>click('.view.active [data-seed-delta="1"]');
+  const minus=()=>click('.view.active [data-seed-delta="-1"]');
+  const check=async n=>{
+    const result=await page.evaluate(n=>{
+      let expected=18;
+      for(let i=0;i<n;i++)expected=CALC.advance(expected);
+      const step=JSON.parse(localStorage.getItem(STORE_KEY)).gears[0].steps[0];
+      return [step.seedProgress||0,!!step.ok,GEAR_DATA.load().gear['head:样本'].seed===expected];
+    },n);
+    assert.deepEqual(result,[n,n===3,true]);
+  };
+  await page.route('**/personal/*',r=>r.abort());
+  await page.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
+  await page.evaluate(()=>{
+    GEAR_DATA.save({gear:{'head:样本':{name:'样本',slot:'head',brand:'B17',seed:18}}});
+    GEARS=[{name:'样本',slot:'头',steps:[{t:'seed',x:3},{t:'drink',d:'HumanMove_Up'}]}];
+    rekey();saveStore();
+  });
+  await nav('library');
+  await plus();await check(1);
+  await nav('todo');
+  await plus();await check(2);
+  await click('[data-tab=act]');
+  await minus();await check(1);
+  await plus();await check(2);
+  await nav('settings');
+  const [download]=await Promise.all([page.waitForEvent('download'),click('#btnExport')]);
+  const file=await download.path();
+  await page.evaluate(()=>{GEAR_DATA.clear();GEARS=[];saveStore();});
+  await Promise.all([page.waitForEvent('load'),page.locator('#importFile').setInputFiles(file)]);
+  await check(2);
+  await nav('library');
+  const box='#libGrid input[data-si="0"]';
+  await click(box);await check(3);
+  await click(box);await check(0);
+  await click(box);await check(3);
+  await minus();await check(2);
+  await page.reload();await check(2);
+  await nav('todo');await click('#view-todo [data-seed-log]');
+  await click('#seedLogRows [data-restore]');await check(3);
+  await click('#seedLogRows [data-restore]');await check(2);
+  await page.keyboard.press('Escape');
+  await minus();await check(1);
+  await minus();await check(0);
+  await plus();await plus();await plus();await check(3);
+  await nav('library');
+  await click('#libGrid input[data-si="1"]');
+  assert.equal(await page.evaluate(()=>GEARS.length),0);
+  await nav('done');await click('.undo-finish');await check(3);
+  await nav('library');await click(box);await check(0);
+  assert.deepEqual(errors,[]);
+}
+
 async function test(page) {
   const errors = [], dialogs = [];
   page.on('pageerror', e=>errors.push(e.message));
@@ -54,13 +114,16 @@ async function test(page) {
   await toggle(1);
   await seed(1889345756);
   await toggle(2); // 命中
+  assert.equal(await page.evaluate(()=>GEARS[0].drink),'HumanMove_Up');
   await seed(1147115903);
   await toggle(3); // 未命中
+  assert.equal(await page.evaluate(()=>GEARS[0].drink),'none');
   await seed(271505119);
   assert.deepEqual((await read()).seedHistory.map(r=>r.count),[3,1,1,2]);
   await page.reload();
   await nav('library');
   await toggle(3);
+  assert.equal(await page.evaluate(()=>GEARS[0].drink),'HumanMove_Up');
   await seed(1147115903);
   await toggle(1); // 第三步的饮料由命中改为未命中
   await seed(1147115903);
@@ -110,6 +173,7 @@ async function test(page) {
   assert.match(await restore(),/取消勾选第 9 步.*\n退回待完成/);
   await seed(271505119);
   assert.equal(await page.evaluate(()=>GEARS[0].steps[8].ok),0);
+  assert.equal(await page.evaluate(()=>GEARS[0].drink),'none');
   assert.equal(await page.locator('#modal.on').count(),0);
   assert.equal((await read()).seedHistory.at(-1).kind,'restore');
   await restore();
@@ -387,6 +451,7 @@ async function test(page) {
   const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});
   try {
     await test(await browser.newPage({locale:'zh-CN'}));
+    await partial(await browser.newPage({locale:'zh-CN'}));
     console.log('种子同步、撤销、重算、回看、历史及备份检查通过');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

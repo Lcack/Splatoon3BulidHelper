@@ -462,8 +462,8 @@
     try { if (window.GEARLIB && GEARLIB.render) GEARLIB.render(); } catch (e) {}
     try {
       if (window.CALC && CALC.render) {
-        var h = (location.hash || '').replace('#', '');
-        if (['calc-seed', 'calc-build', 'calc-object','calc-comp','calc-trends'].indexOf(h) >= 0) CALC.render(h);
+        const h=document.querySelector('.nav.active')?.dataset.view;
+        if (h?.startsWith('calc-')) CALC.render(h);
       }
     } catch (e) {}
   }, 0);

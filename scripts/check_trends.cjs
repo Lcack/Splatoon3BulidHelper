@@ -52,7 +52,7 @@ const {resolve}=require('node:path');
     }
   }
   await click('#btFind');
-  assert.equal(await p.locator('#view-calc-seed.active').count(),1);
+  assert.equal(await p.locator('#view-calc-filter.active').count(),1);
   assert.equal(await p.locator('[data-fc^=sub] img:not([src*=Unknown])').count(),2);
   await click('[data-view=calc-build]');
   await click('#cbWeapon .wsel-btn');

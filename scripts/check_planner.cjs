@@ -89,14 +89,12 @@ async function checkCheaperCombos(p) {
     assert.deepEqual(await icons(pair),['SquidMove_Up',sub,sub,'Unknown']);
     await triple.hover();
     const tip=p.locator('.fl-alt-tip:visible');
-    assert.match(await tip.innerText(),/代价 3（原目标 5）/);
+    assert.match(await tip.innerText(),/代价 3（原目标 11\.25）/);
     assert.deepEqual(await tip.locator('li span:nth-child(2)').allTextContents(),Array(3).fill('不喝饮料'));
     assert.deepEqual(await tip.locator('li b').allTextContents(),['+1','+2','+3']);
     const drink=row('露营帽').locator('.fl-better');
-    await drink.hover();
-    assert.equal(await drink.locator('.fl-needs-drink').innerText(),'需饮料');
-    assert.deepEqual(await tip.locator('li span:nth-child(2)').allTextContents(),['主省饮料','不喝饮料']);
-    assert.deepEqual(await tip.locator('li b').allTextContents(),['+2','+3']);
+    // 需要饮料的 0.2 不再提示。
+    assert.equal(await drink.count(),0);
     await p.mouse.move(0,0);
     assert.equal(await tip.count(),0);
     assert.equal(await row('海马鞋 黄色').locator('.fl-better').count(),0);
@@ -136,7 +134,7 @@ async function checkCheaperCombos(p) {
   assert.equal(await p.locator('.fl-better').count(),0);
   await click('.fl-name');
   await click('[data-addtodo]');
-  assert.match(await p.locator('#atAlternatives summary').textContent(),/0\.2/);
+  assert.equal(await p.locator('#atAlternatives').count(),0);
   await click('#atClose');
 }
 
@@ -146,7 +144,8 @@ async function checkFastest(page){
     const g={slot:'head',name:'五分割帽',main:'MainInk_Save',brand:'B04',subs:[null,null,null],seed:0x12345678};
     GEAR_DATA.save({gear:{'head:五分割帽':g,'head:样本':{...g,name:'样本',seed:0x16e1011c,subSlots:2}}});
     localStorage.removeItem('splat3_seed_ui');
-    localStorage.setItem('splat3_chunk_penalty','5');
+    // 配置为旧评分，保留单件路线的精确种子与步骤回归样本。
+    localStorage.setItem('splat3_route_weights_v1',JSON.stringify({advance:1,draw:1,first:0,repeat:0,extra:0,fragments:5}));
   });
   await page.reload();
   await click('[data-view=calc-seed]');
@@ -203,12 +202,8 @@ async function checkFastest(page){
   await page.setViewportSize(initialSize);
   if(!await page.locator(best(2)+' ol').isVisible())await click(best(2)+' summary');
   await click(best(2)+' button');
-  await click('#atAlternatives summary');
-  const alternatives=page.locator('#atAlternatives section');
-  assert.equal(await alternatives.count(),2);
-  const drink='喝SP减饮料 → 获得副强', natural='不喝饮料 → 获得副强';
-  assert.deepEqual(await alternatives.first().locator('li').allTextContents(),[drink,natural,drink]);
-  assert.deepEqual(await alternatives.last().locator('li').allTextContents(),[drink,natural]);
+  // 这件装备的三同需要两杯饮料，两同也依赖饮料。
+  assert.equal(await page.locator('#atAlternatives').count(),0);
   await click('#atGo');
   const item=await page.evaluate(()=>GEARS.at(-1));
   assert.equal(item.id,'Hed_CAP007');
@@ -259,6 +254,123 @@ async function checkFastest(page){
   assert.ok(await page.locator('#csFastControls').isHidden());
 }
 
+async function checkDrinkFilters(page){
+  await page.evaluate(()=>{
+    const a={t:'drink',d:'MainInk_Save',g:'HumanMove_Up'};
+    const b={...a,d:'SubInk_Save'};
+    const plain={t:'no_drink',g:a.g};
+    const prep={t:'level',x:1,d:'SquidMove_Up'};
+    GEARS=[
+      [plain,plain], [{...prep,d:''},a], [prep,a], [a,plain], [a,b],
+      [prep,plain], [{...a,ok:1},plain], [{...prep,d:a.d},a,a]
+    ].map((steps,i)=>({name:'样本'+i,slot:'头',steps,drink:prep.d}));
+    saveStore(); // 故意写入旧分组，重载时按实际操作纠正。
+  });
+  await page.reload();
+  for(const [view,filter,attr,rows] of [
+    ['library','#libDrinkFilter','data-libdrink','#libGrid .card .name'],
+    ['todo','#todoDrinkFilter','data-drink','#todoBody .row .who']
+  ]){
+    await page.click('[data-view="'+view+'"]');
+    assert.equal(await page.locator(filter+' ['+attr+'="SquidMove_Up"]').count(),0);
+    for(const [key,expected] of [['none',[0,5,6]],['MainInk_Save',[1,2,3,4,7]],['SubInk_Save',[4]],['multi',[4]]]){
+      const chip=page.locator(filter+' ['+attr+'="'+key+'"]');
+      await chip.click();
+      const shown=await page.locator(rows).evaluateAll(els=>els.map(el=>Number(el.textContent.match(/样本(\d+)/)[1])).sort());
+      assert.deepEqual(shown,expected,view+' '+key);
+      await chip.click();
+    }
+  }
+  const group=i=>page.evaluate(i=>JSON.parse(localStorage.getItem(STORE_KEY)).gears[i].drink,i);
+  const card=(name)=>page.locator('#libGrid .card').filter({hasText:name});
+  await page.click('#todoDrinkFilter [data-drink="MainInk_Save"]');
+  await page.locator('#todoBody .row').filter({hasText:'样本3'}).locator('input[data-si="0"]').click();
+  assert.equal(await group(3),'none');
+  assert.equal(await page.locator('#todoBody .row').filter({hasText:'样本3'}).count(),0);
+  await page.click('[data-view=library]');
+  await page.click('#libDrinkFilter [data-libdrink="none"]');
+  await card('样本3').locator('input[data-si="0"]').click();
+  assert.equal(await group(3),'MainInk_Save');
+  assert.equal(await card('样本3').count(),0);
+  await page.click('#libDrinkFilter [data-libdrink="none"]');
+  await card('样本4').locator('input[data-si="0"]').click();
+  assert.equal(await group(4),'SubInk_Save');
+  assert.equal(await page.locator('#libDrinkFilter [data-libdrink="multi"]').count(),0);
+}
+
+async function checkTicketPlan(page){
+  const click=s=>page.locator(s).first().click();
+  const snapshot=()=>page.evaluate(()=>GEARS.map(g=>g.steps));
+  const stored=()=>page.evaluate(()=>localStorage.getItem(GEAR_DATA.KEY));
+  await page.evaluate(()=>{
+    const d='MainInk_Save';
+    const roll={t:'drink',d,g:'HumanMove_Up'}, plain={t:'no_drink',g:'HumanMove_Up'};
+    const l={t:'level',x:2},late={t:'level',x:3};
+    const plans=[[l,roll],[l,roll],[late,roll],[late,roll],[l,roll,plain],
+      [{...l,ok:1},roll],[l,plain,roll],[l,{...roll,ok:1},plain],[{...l,d:'SubInk_Save'},roll]];
+    GEARS=plans.map((steps,i)=>({name:'券'+i,slot:['头','头','头','身','脚'][i]||'脚',steps}));
+    localStorage.setItem('splat3_exp_per_match','1000');
+    rekey();
+    saveStore();
+  });
+  await page.reload();
+  const initial=await snapshot(),db=await stored();
+  const detail=async (library)=>{
+    await click(library?'[data-view=library]':'[data-view=todo]');
+    await click(library?'#btnLibLayout':'[data-layout=columns]');
+    await click(library?'[data-libdrink=MainInk_Save]':'#todoDrinkFilter [data-drink=MainInk_Save]');
+    assert.equal(await page.locator('[data-ticket-open]').count(),0);
+    await click('.view.active .statscard[data-slot="头"]');
+  };
+  await detail(true);
+  await click('#statsDetail [data-ticket-open]');
+  assert.equal(await page.inputValue('#ticketBudget'),'20');
+  const options=page.locator('#ticketDialog [data-option]');
+  const totals=()=>page.locator('#ticketCompare .ticket-total td').allTextContents();
+  // 头有 17 局余量，两个 5 局方案与一个 9 局方案不能同时选；按实际节省量择优。
+  assert.deepEqual(await totals(),['3 → 17']);
+  assert.equal(await page.locator('#ticketDialog [data-option]:checked').count(),2);
+  assert.match(await page.innerText('.ticket-list'),/券2/);
+  await page.fill('#ticketBudget','21');
+  assert.ok(await page.isDisabled('#ticketApply'));
+  await page.fill('#ticketBudget','1');
+  assert.ok(await page.isDisabled('#ticketApply'));
+  await page.fill('#ticketBudget','13');
+  assert.deepEqual(await totals(),['3 → 13']);
+  await options.nth(0).uncheck();
+  assert.deepEqual(await totals(),['3 → 8']);
+  assert.deepEqual(await snapshot(),initial);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await snapshot(),initial);
+  await click('#statsClose');
+  await detail(false);
+  await click('#statsDetail [data-ticket-open]');
+  await page.fill('#ticketBudget','13');
+  await options.nth(0).uncheck();
+  await click('#ticketApply');
+  const after=await snapshot();
+  for(const [i,steps] of after.entries()){
+    if(i===1){
+      assert.equal(steps[0].d,'MainInk_Save');
+      assert.deepEqual(steps.slice(1),initial[i].slice(1));
+    }else assert.deepEqual(steps,initial[i]);
+  }
+  assert.equal(await stored(),db);
+  await page.reload();
+  await detail(true);
+  await click('#statsDetail [data-ticket-undo]');
+  assert.deepEqual(await snapshot(),initial);
+  await page.fill('#search','券1');
+  await click('#libStats .statscard[data-slot="头"]');
+  await click('#statsDetail [data-ticket-open]');
+  assert.equal(await options.count(),1);
+  await click('#ticketApply');
+  await click('#libGrid input[data-si="0"]');
+  assert.equal(await page.locator('[data-ticket-undo]:visible').count(),0);
+  assert.equal((await snapshot())[1][0].ok,1);
+  assert.equal(await stored(),db);
+}
+
 async function check(page) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -274,7 +386,6 @@ async function check(page) {
   const addResult = async () => {
     await click('.fl-name');
     await click('[data-addtodo]');
-    await click('#atAlternatives summary');
     await click('#atGo');
   };
   const checkSlotBadges = async () => {
@@ -459,9 +570,10 @@ async function check(page) {
       const switches=[$('#flChunks'),$('#flExTodo'),$('#flExDone')];
       const controls=[$('#flCount'),$('#flGo'),$('#flReset')];
       return switches.every(s=>s.checked) && $('#flChunkSlot').value==='first' &&
-        switches.slice(1).every(s=>getComputedStyle(s.closest('label')).borderLeftWidth==='1px') &&
+        ['Advance','Drinks'].every((k,i)=>!$('#flLimit'+k).checked && $('#flMax'+k).disabled &&
+          $('#flMax'+k).valueAsNumber===[3,2][i]) &&
         controls.every(el=>el.closest('.frow')===$('#flCount').closest('.frow')) &&
-        $('#flCount').getBoundingClientRect().top>$('#flExDone').closest('label').getBoundingClientRect().bottom;
+        switches.slice(1).every(s=>s.closest('.frow')===$('#flCount').closest('.frow'));
     }));
   };
   await checkFilterMode('target');
@@ -552,18 +664,21 @@ async function check(page) {
   await click('[data-libdrink="HumanMove_Up"]');
   // 走速饮料每局约 2250 EXP，头第一槽 1 局，第二槽预练 3 局，脚第一槽无需预练。
   assert.deepEqual(await totals(), [4, 1, 0]);
-  await click('#libGrid .step input');
-  assert.deepEqual(await totals(), [3, 1, 0]);
   await click('#libStats .statscard');
-  assert.equal(await page.locator('#statsDetail .row').count(), 1);
+  assert.equal(await page.locator('#statsDetail .row').count(), 3);
   await click('#statsClose');
+  await click('#libGrid .step input');
+  // 头部剩余走速预练、游速升级和已完成的走速升级，不再符合走速筛选。
+  assert.deepEqual(await totals(), [0, 1, 0]);
   await visit('todo');
   await click('[data-tab=act]');
   await click('[data-layout=columns]');
   await click('#todoDrinkFilter [data-drink="HumanMove_Up"]');
-  assert.deepEqual(await totals(), [3, 1, 0]);
+  assert.deepEqual(await totals(), [0, 1, 0]);
   await checkCheaperCombos(page);
   await checkFastest(page);
+  await checkDrinkFilters(page);
+  await checkTicketPlan(page);
   assert.deepEqual(errors, []);
 }
 

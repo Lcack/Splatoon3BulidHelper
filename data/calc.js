@@ -7,7 +7,7 @@
   var G = window.GAME_DATA;
   if (!G) { console.warn('GAME_DATA 未加载'); return; }
 
-  var VIEWS = ['calc-seed', 'calc-build', 'calc-object'];
+  var VIEWS = ['calc-seed', 'calc-filter', 'calc-recover', 'calc-build', 'calc-object'];
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   function esc(s) {
@@ -1043,19 +1043,20 @@
     });
   }
 
-  // 弹窗列出所有饮料可做的路线。筛选标签只比较所选饮料内、用券负担不增加的路线。
+  // 提醒仅列出自然推进三步内，或从当前种子只用一次饮料或碎片即可做好的三同。
   function otherPlan(g, subs, n, rolls, original = null) {
-    // 无碎片时，代价恰为预推进次数 + 抽取次数。只枚举能严格低于原代价的起点。
-    const maxScan = original ? Math.min(30, Math.ceil(original.cost) - n - 1) : 30;
-    if (maxScan < 0 || g.seed == null || !g.brand) return null;
-    const pool = original ? (original.drinks ? filterState.drinks : []) : G.wheel;
-    const shared = {rolls, best:null, drinkBudget:original};
+    if (g.seed == null || !g.brand || (g.subSlots??g.subs?.length??3)<n) return null;
+    const maxScan=original && filterState.limitAdvance?Math.min(3,filterState.maxAdvance):3;
+    const pool=original?filterState.drinks:G.wheel;
+    const allow=n===3 && (!original || filterState.allowChunks);
+    const shared={rolls,best:null,fest:GEAR_DATA.isFest(g),suggestion:n,
+      maxDrinks:original && filterState.limitDrinks?filterState.maxDrinks:1};
     for (const skill of G.wheel) {
       // 例如三主省已包含两主省，不将目标本身的子集当作另一种组合。
       if (subs.filter(x=>x===skill).length >= n) continue;
-      const r = searchRoute(g.seed,g.brand,Array(n).fill(skill),false,maxScan,pool,true,[],shared);
-      if (r) shared.best = {...r,skill,n};
-      if (r && !r.advance && !r.drinks) break;
+      const r = searchRoute(g.seed,g.brand,Array(n).fill(skill),allow,maxScan,pool,true,[],shared);
+      if (r && (!original || r.cost<original.cost)) shared.best = {...r,skill,n};
+      if (r && !r.advance && !r.drinks && !r.chunks && (!allow || RouteWeights.values.fragments*.3>=RouteWeights.values.draw)) break;
     }
     return shared.best;
   }
@@ -1071,6 +1072,8 @@
     const label=id=>skillIcon(id,17)+esc(english()?skillFullName(id):skillName(id));
     const routes=alternatives.map((r,i)=>{
       const steps=r.steps.map(s=>{
+        if(s.t==='chunk'||s.t==='chunk_replace')return '<li>'+lang('使用碎片 ','Use chunks ')+label(s.skill)+' × '+r.fragments+
+          (s.replace?lang(' 替换 ',' to replace ')+label(s.replace):'')+'</li>';
         const action=s.drink ? lang('喝','Drink ')+label(s.drink)+lang('饮料','')
           : lang('不喝饮料','No drink');
         return '<li><span>'+action+'</span> → <span>'+lang('获得','Get ')+label(s.skill)+'</span></li>';
@@ -1078,8 +1081,8 @@
       return '<section><b>'+summary[i]+'</b><ol>'+steps+'</ol></section>';
     }).join('');
     return '<details id="atAlternatives"><summary>'+lang('同件装备还能做','Other targets')+' · '+summary.join('　')+
-      '</summary><p>'+lang('按当前种子、空槽起步，允许全部饮料，不用碎片。各列出 30 次推进内最快的一种其他目标。推进种子后需重新预测。',
-      'Empty slots, all tickets, no chunks. Best other target per size within 30 advances. Recheck after advancing.')+
+      '</summary><p>'+lang('空槽起步，最多自然推进 3 次。0.3 也可从当前种子只用一次饮料或碎片。',
+      'Up to 3 advances without drinks. Triples can also use one drink or chunk action from the current seed.')+
       '</p><div class="at-alt-routes">'+routes+'</div></details>';
   }
 
@@ -1112,6 +1115,14 @@
       }
     }
 
+    if(r.training?.length){
+      let slot=0;
+      return stepList.flatMap(st=>{
+        if(['drink','no_drink','chunk'].includes(st.t))slot++;
+        const pre=st.t==='drink'&&r.training.find(t=>t.x===slot&&(!t.d||t.d===st.d));
+        return pre?[{t:'level',x:slot,d:pre.d||'',ok:0,ticketEdit:pre.ticketEdit},st]:[st];
+      });
+    }
     return stepList;
   }
 
@@ -1270,7 +1281,7 @@
 
   function pendingItem(r, plan, stepList, note) {
     const g=r.gear, slot=storedSlot[g.slot];
-    const idx=GEAR_INDEX.find(x=>x.slot===slot && x.name===g.name);
+    const idx=(typeof GEAR_INDEX!=='undefined'?GEAR_INDEX:[]).find(x=>x.slot===slot && x.name===g.name);
     const steps=stepList.map(st=>({...st,ok:0}));
     return {id:idx?.id||'',gearId:g.gearId,freshStart:!r.mainOnly,name:g.name,slot,
       file:idx?.file||'',drink:drinkGroup(steps),target:note,note,plan,steps};
@@ -1293,9 +1304,11 @@
   }
   function addRoutes(routes) {
     const db=GEAR_DATA.load();
+    if(new Set(routes.map(r=>r.gear.slot+':'+r.gear.name)).size!==routes.length)throw Error('同一件装备不能重复加入。');
     const items=routes.map(r=>{
       const g=r.gear;
-      if(db.gear[g.slot+':'+g.name]?.seed!==g.seed || isDoneGear(g) || isTodoGear(g))
+      const item=db.gear[g.slot+':'+g.name];
+      if(!item||item.seed!==g.seed||item.main!==g.main||item.brand!==g.brand||item.subSlots!==g.subSlots||isDoneGear(g)||isTodoGear(g))
         throw Error(g.name+' 的状态已改变，请重新配装。');
       return pendingItem(r,{main:g.main,subs:r.targetSubs},routeSteps(r,r.targetSubs),'');
     });
@@ -1547,8 +1560,6 @@
 
   function switchSeedMode(m) {
     seedMode = m;
-    $$('#csModes .tab').forEach(function (x) { x.classList.remove('on'); });
-    $$('#csModes .tab').forEach(function (x) { if (x.dataset.smode === m) x.classList.add('on'); });
     var p = $('#csPredict'), f = $('#csFilter');
     if (p) p.style.display = m === 'predict' ? '' : 'none';
     if (f) f.style.display = m === 'filter' ? '' : 'none';
@@ -1591,24 +1602,31 @@
     target = target.filter(x=>x && x!=='Unknown');
     if (!target.length) return null;
     const need=target.length, opts=[null,...(drinkPool || activeSeedDrinks())];
-    const penalty=shared?.penalty ?? window.chunkPenalty?.() ?? 5;
+    // 整数千分值避免小数误差破坏同代价判定，祭典装备按 3 个碎片计。
+    const weights=shared?.weights||RouteWeights.values;
+    const drawCost=Math.round(weights.draw*1000), advanceCost=Math.round(weights.advance*1000);
+    const chunkCost=Math.round(weights.fragments*100);
+    const paid=new Set();
     const unit=shared?.fest ? 3 : 10;
-    const directCost=penalty*unit/10;
+    const directCost=chunkCost*unit;
     const cache=shared?.rolls || new Map();
     const remaining={};
     for(const x of target) remaining[x]=(remaining[x]||0)+1;
     const groups=Object.keys(remaining);
     const steps=[], installed=[];
     let best=null, bound=shared?.best, base=seed>>>0;
-    let limit=bound?.cost ?? Infinity;
-    const minFirst=allowChunks ? Math.min(1,directCost) : 1;
+    let limit=bound?Math.round(bound.cost*1000):Infinity;
+    const minFirst=allowChunks?Math.min(drawCost,directCost):drawCost;
+    const minRoute=(need-1)*drawCost+minFirst;
     function visit(i,s,adv,cost,fragments,drinks,chunks) {
-      const lower=cost+need-i-(i===0?1-minFirst:0);
+      if(drinks>shared?.maxDrinks || fragments>shared?.maxFragments)return;
+      if(shared?.suggestion && drinks+chunks>(adv || shared.suggestion===2?0:1))return;
+      const lower=cost+(i===0?minRoute:(need-i)*drawCost);
       if (lower>limit || (lower===limit && bound && adv>bound.advance)) return;
       if (i===need) {
         const drinkCount={};
         for(const st of steps) if(st.drink) drinkCount[st.drink]=(drinkCount[st.drink]||0)+1;
-        const rec={advance:adv,seedAfter:base,steps:steps.slice(),cost,drinks,chunks,hits:need-chunks,
+        const rec={advance:adv,seedAfter:base,steps:steps.slice(),cost:cost/1000,drinks,chunks,hits:need-chunks,
           drinkKinds:Object.keys(drinkCount).length,drinkCount,fragments};
         // 在选出最优路线之前排除超限方案，避免它压掉同技能的无饮料路线。
         const budget=shared?.drinkBudget;
@@ -1616,7 +1634,7 @@
         if (alternatives) alternatives.push(rec);
         if (!bound || compareRoutes(rec,bound)<0) {
           best=bound=rec;
-          if (!alternatives) limit=rec.cost;
+          if (!alternatives) limit=cost;
         }
         return;
       }
@@ -1629,7 +1647,7 @@
         remaining[group]++;
       }
       const concrete=group=>group===DIFFERENT ? G.wheel.find(id=>id!==reference && !installed.includes(id)) : group;
-      if (i===0 && allowChunks && cost+directCost+need-1<=limit) {
+      if (i===0 && allowChunks && cost+directCost+(need-1)*drawCost<=limit) {
         for(const group of choices) {
           const skill=concrete(group);
           steps.push({t:'chunk',skill});
@@ -1642,28 +1660,33 @@
         outcomes=opts.map(d=>nextRoll(s,brandId,d));
         cache.set(s,outcomes);
       }
-      const canReplace=(i===0 ? allowChunks : allowChunks==='all') && cost+need-i+directCost<=limit;
+      const canReplace=(i===0 ? allowChunks : allowChunks==='all') && cost+(need-i)*drawCost+directCost<=limit;
       for(let k=0;k<opts.length;k++) {
         const d=opts[k], r=outcomes[k], drawn=r.skill;
         const group=reference && drawn!==reference ? DIFFERENT : drawn;
         const hit=fixedOrder ? group===target[i] : remaining[group]>0;
         if (!hit && !canReplace) continue;
+        const fresh=d&&!paid.has(d);
+        const price=drawCost+(d?Math.round(1000*(fresh?(paid.size?weights.extra:weights.first):weights.repeat)):0);
+        if(cost+price+(need-i-1)*drawCost>limit)continue;
+        if(fresh)paid.add(d);
         steps.push({t:'draw',drink:d,skill:drawn});
-        if (hit) fill(group,drawn,r.seed,1,0,d);
+        if (hit) fill(group,drawn,r.seed,price,0,d);
         if (canReplace) for(const want of choices) {
           if (!remaining[want] || want===group) continue;
           const skill=concrete(want);
           const amount=unit*(1+installed.filter(x=>x===skill).length);
           steps.push({t:'chunk_replace',skill,replace:drawn});
-          fill(want,skill,r.seed,1+penalty*amount/10,amount,d);
+          fill(want,skill,r.seed,price+chunkCost*amount,amount,d);
           steps.pop();
         }
         steps.pop();
+        if(fresh)paid.delete(d);
       }
     }
-    for (let adv=0;adv<=maxScan && adv+need-1+minFirst<=limit;adv++) {
-      visit(0,base,adv,adv,0,0,0);
-      if (alternatives && best && best.cost<=adv+need-1+minFirst) break;
+    for (let adv=0;adv<=maxScan && adv*advanceCost+minRoute<=limit;adv++) {
+      visit(0,base,adv,adv*advanceCost,0,0,0);
+      if (best && Math.round(best.cost*1000)<=adv*advanceCost+minRoute)break;
       base=advance(base);
     }
     return best;
@@ -1712,7 +1735,7 @@
     }
     const gear=window.GEAR_DATA?.load().gear[st.gearKey];
     const {chunks,anySlot,scan}=fastOptions;
-    const shared={rolls:new Map(),fest:GEAR_DATA.isFest(gear),penalty:window.chunkPenalty()};
+    const shared={rolls:new Map(),fest:GEAR_DATA.isFest(gear),weights:RouteWeights.values};
     const allow=chunks && (anySlot?'all':true);
     const routes=[];
     const skill=id=>skillIcon(id,20)+esc(english()?skillFullName(id):skillName(id));
@@ -1798,6 +1821,7 @@
   /* ================= 最优装备筛选 ================= */
   function newFilterState(quick) {
     return { quick: quick, circles: [2,1,1,1], skills: new Set(G.wheel), count: 10,
+      limitAdvance:false, maxAdvance:3, limitDrinks:false, maxDrinks:2,
       main: null, subs: [null, null, null], drinks: G.wheel.slice(),
       allowChunks: true, anySlot: false, excludeDone: true, excludeTodo: true, fixedOrder: false, slots: [] };
   }
@@ -1822,21 +1846,23 @@
 
   // 每件装备只保留一条最优路线。× 按与参照技能不同的次数匹配，无需枚举所有实际技能组合。
   function fastestRoute(g, targets) {
-    const shared = { rolls: new Map(), best: null, fest:GEAR_DATA.isFest(g) };
+    const shared = { rolls: new Map(), best: null, fest:GEAR_DATA.isFest(g),
+      maxDrinks:filterState.limitDrinks?filterState.maxDrinks:Infinity };
+    const scan=filterState.limitAdvance?filterState.maxAdvance:30;
     for (const {reference,target} of targets) {
       if(reference){
         const main=filterState.circles[0];
         if(main!==2 && (!g.main || g.main==='Unknown' || (main===1)!==(g.main===reference)))continue;
         if(!target.length)return {gear:g,reference,advance:0,mainOnly:true,targetSubs:[]};
       }
-      const route = searchRoute(g.seed, g.brand, target, filterState.allowChunks && (filterState.anySlot ? "all" : true), 30,
+      const route = searchRoute(g.seed, g.brand, target, filterState.allowChunks && (filterState.anySlot ? "all" : true), scan,
         filterState.drinks, !reference && filterState.fixedOrder, g.subs, shared, reference);
       if (!route) continue;
       shared.best = route;
       route.gear = g;
       route.reference = reference;
       route.targetSubs = reference ? resultingSkills(route.steps) : target.slice();
-      if (route.cost === target.length && !route.drinks && !route.chunks && (!filterState.allowChunks || window.chunkPenalty()>=4)) break;
+      if (!route.advance && !route.drinks && !route.chunks && (!filterState.allowChunks || RouteWeights.values.fragments*.3>=RouteWeights.values.draw)) break;
     }
     return shared.best;
   }
@@ -1891,6 +1917,9 @@
   }
 
   /* 还原缓存结果后重新绑定「带入预测 / 展开详情 / 加入待完成」等事件 */
+  function occupiedGearKeys(){
+    return JSON.stringify(RouteWeights.values)+JSON.stringify([GEARS,DONE].map(list=>list.map(g=>[g.slot,g.name])));
+  }
   function restoreFilterHandlers() {
     $$('#flOut .fl-better').forEach(badge=>{
       const tip=badge.querySelector('.fl-alt-tip');
@@ -1911,7 +1940,8 @@
       el.style.cursor = 'pointer';
       if (el.dataset.bound) return;
       el.dataset.bound = '1';
-      el.addEventListener('click', function () {
+      el.addEventListener('click', function (e) {
+        if(e.target.closest('[data-gear-status]'))return;
         var tr = el.closest('tr');
         var idx = tr.dataset.fi;
         var d = document.querySelector('.fl-detail[data-fd="' + idx + '"]');
@@ -1924,7 +1954,7 @@
       b.addEventListener('click', function () {
         var r = filterState.lastShown && filterState.lastShown[+b.dataset.use2];
         if (!r) return;
-        switchSeedMode('predict');
+        $('.nav[data-view="calc-seed"]').click();
         selectSeedGear({key:r.gear.slot + ':' + r.gear.name, label:r.gear.name});
         var st = $('#csStart');
         if (st) st.value = r.advance || 0;
@@ -1949,11 +1979,23 @@
   function renderFilter() {
     var el = $('#csFilter');
     if (!el) return;
-    var drinkBoxes = G.wheel.map(function (k) {
-      var on = filterState.drinks.indexOf(k) >= 0;
-      return '<div class="chip drinkchip' + (on ? ' on' : '') + '" data-drink="' + k + '">' +
-        '<img src="' + assetUrl('skill', k + '.png') + '">' + esc(skillName(k)) + '</div>';
-    }).join('');
+    function options(skills){
+      const key=skills?'Skills':'Drinks';
+      return '<div class="frow fl-options"><label>'+ (skills?'小技能':'饮料券') +'</label><div class="drinkrow" id="fl'+key+'">'+
+        G.wheel.map(id=>{
+          const on=skills?filterState.skills.has(id):filterState.drinks.includes(id);
+          return '<button type="button" class="chip'+(skills?'':' drinkchip')+(on?' on':'')+'" aria-pressed="'+on+
+            '" data-'+(skills?'flskill':'drink')+'="'+id+'">'+skillIcon(id,18)+esc(en?I18N.skill(id)||skillName(id):skillName(id))+'</button>';
+        }).join('')+'<span class="fl-bulk"><button type="button" data-all="'+key+'">'+lang('全选','All')+
+        '</button><button type="button" data-clear="'+key+'">'+lang('清空','Clear')+'</button></span></div></div>';
+    }
+    function limitInput(k,label,max){
+      const enabled=filterState['limit'+k];
+      return '<div class="fl-limit"><label class="switchline"><span class="sw"><input type="checkbox" id="flLimit'+k+'"'+
+        (enabled?' checked':'')+'><span class="sl"></span></span>'+label+'</label>'+
+        '<input type="number" required min="0" max="'+max+'" step="1" id="flMax'+k+'" aria-label="'+label+
+        '" value="'+filterState['max'+k]+'"'+(enabled?'':' disabled')+'></div>';
+    }
 
     var quick = filterState.quick;
     var en = window.I18N && I18N.lang !== 'zh';
@@ -1983,32 +2025,27 @@
         var on = filterState.slots.indexOf(p2[0]) >= 0;
         return '<div class="chip ' + (on ? 'on' : '') + '" data-flslot="' + p2[0] + '">' + p2[1] + '</div>';
       }).join('') + '</div></div>' +
-      (quick ?
-        '<div class="frow"><label>小技能</label><div class="drinkrow" id="flSkills">' +
-        G.wheel.map(function (id) {
-          var active = filterState.skills.has(id);
-          return '<button class="chip' + (active ? ' on' : '') + '" aria-pressed="' + active + '" data-flskill="' + id + '">' +
-            skillIcon(id,18) + esc(en ? I18N.skill(id) || skillName(id) : skillName(id)) + '</button>';
-        }).join('') + '</div></div>' : '') +
-      '<div class="frow"><label>饮料券</label><div class="drinkrow">' + drinkBoxes + '</div></div>' +
+      (quick ? options(true) : '') + options(false) +
       '<div class="frow fl-toggles"><div class="fl-chunk-controls">' +
       '<label class="switchline">' +
       '<span class="sw"><input type="checkbox" id="flChunks"' + (filterState.allowChunks ? ' checked' : '') + '>' +
       '<span class="sl"></span></span>允许使用碎片</label>' +
       '<select id="flChunkSlot" aria-label="碎片槽位"'+(filterState.allowChunks?'':' hidden')+'><option value="first">仅首槽</option><option value="all"'+(filterState.anySlot?' selected':'')+'>全部槽位</option></select>' +
-      '</div><label class="switchline">' +
+      '</div>'+limitInput('Advance',lang('最大更新种子次数','Max advances'),10000)+
+      limitInput('Drinks',lang('最大饮料券使用次数','Max drink rolls'),3)+'</div>'+
+      '<div class="frow fl-toggles fl-results"><label class="switchline">' +
       '<span class="sw"><input type="checkbox" id="flExTodo"' + (filterState.excludeTodo ? ' checked' : '') + '>' +
       '<span class="sl"></span></span>排除待完成装备</label>' +
       '<label class="switchline">' +
       '<span class="sw"><input type="checkbox" id="flExDone"' + (filterState.excludeDone ? ' checked' : '') + '>' +
-      '<span class="sl"></span></span>排除已完成装备</label></div>' +
-      '<div class="frow"><label for="flCount">显示数量</label>' +
+      '<span class="sl"></span></span>排除已完成装备</label>' +
+      '<label for="flCount">显示数量</label>' +
       '<input type="number" id="flCount" value="' + filterState.count + '" min="1" max="100" style="width:70px">' +
       '<button class="primary" id="flGo">筛选</button>' +
       '<button class="ghost" id="flReset">重置条件</button></div>' +
       (quick ? '<div class="hint">' + (en
-          ? 'Each selected skill is tried as a reference. Only marked subs count. Best route within 30 advances. Cost = advances + rolls + chunk penalty.'
-          : '依次以选中的小技能为参照，问号不占制作步骤。每件装备只显示 30 次推进内代价最低的路线。代价 = 推进次数 + 抽取次数 + 碎片惩罚。') + '</div>' : '') +
+          ? 'Default search range: 30 advances. Each drink-assisted roll counts once.'
+          : '默认搜索 30 次推进内的路线。饮料券使用次数按喝饮料获得技能的次数计算。') + '</div>' : '') +
       '</div><div id="flOut"></div>';
 
     $$('#flModes button').forEach(function (button) {
@@ -2025,13 +2062,15 @@
     if (quick) {
       function refreshSkills(){
         clearResults();
-        $$('#flSkills button').forEach(b=>{
+        $$('#flSkills [data-flskill]').forEach(b=>{
           const on=filterState.skills.has(b.dataset.flskill);
           b.classList.toggle('on',on);
           b.setAttribute('aria-pressed',String(on));
         });
       }
-      $$('#flSkills button').forEach(b=>b.onclick=()=>{
+      $('#flSkills [data-all]').onclick=()=>{filterState.skills=new Set(G.wheel);refreshSkills();};
+      $('#flSkills [data-clear]').onclick=()=>{filterState.skills.clear();refreshSkills();};
+      $$('#flSkills [data-flskill]').forEach(b=>b.onclick=()=>{
         const set=filterState.skills, id=b.dataset.flskill;
         if(set.has(id))set.delete(id); else set.add(id);
         refreshSkills();
@@ -2097,7 +2136,9 @@
     });
 
     /* 切页面回来时还原上次的筛选结果 */
-    if (filterState.lastHtml) {
+    if (filterState.lastHtml && filterState.occupied!==occupiedGearKeys()) {
+      runFilter();
+    } else if (filterState.lastHtml) {
       var outEl = $('#flOut');
       if (outEl) {
         outEl.innerHTML = filterState.lastHtml;
@@ -2112,9 +2153,27 @@
         var i = filterState.drinks.indexOf(v);
         if (i >= 0) { filterState.drinks.splice(i, 1); chip.classList.remove('on'); }
         else { filterState.drinks.push(v); chip.classList.add('on'); }
+        chip.setAttribute('aria-pressed',String(i<0));
       });
     });
 
+    $$('#flDrinks .fl-bulk button').forEach(b=>b.onclick=()=>{
+      const on=!!b.dataset.all;
+      filterState.drinks=on?G.wheel.slice():[];
+      $$('#flDrinks .drinkchip').forEach(c=>{
+        c.classList.toggle('on',on);
+        c.setAttribute('aria-pressed',String(on));
+      });
+      clearResults();
+    });
+    for(const k of ['Advance','Drinks']){
+      const toggle=$('#flLimit'+k),input=$('#flMax'+k);
+      toggle.onchange=()=>{filterState['limit'+k]=toggle.checked;input.disabled=!toggle.checked;};
+      input.oninput=()=>{
+        if(input.validity.valid)filterState['max'+k]=input.valueAsNumber;
+        clearResults();
+      };
+    }
     $('#flReset').addEventListener('click', function () {
       filterState = newFilterState(quick);
       filters[quick ? 'quick' : 'target'] = filterState;
@@ -2144,6 +2203,7 @@
       input.addEventListener('change', clearResults);
     });
     $('#flGo').addEventListener('click', function () {
+      for(const input of $$('#csFilter .fl-limit input[type=number]'))if(!input.reportValidity())return;
       clearResults();
       runFilter();
     });
@@ -2187,6 +2247,7 @@
       ? lang('先推进 '+alt.advance+' 步','Advance '+alt.advance+' steps')
       : lang('从当前种子开始','Start at current seed');
     const steps=alt.steps.map((s,i)=>{
+      if(s.t==='chunk'||s.t==='chunk_replace')return '<li><span>'+(i+1)+'</span><span>'+lang('碎片','Chunks')+' × '+alt.fragments+(s.replace?lang(' 替换',' replace ')+skillIcon(s.replace,18):'')+'</span><span>→</span><span>'+skillIcon(s.skill,19)+esc(skillName(s.skill))+'</span><b>—</b></li>';
       const roll=nextRoll(seed,r.gear.brand,s.drink);
       seed=roll.seed;
       position+=roll.steps;
@@ -2203,7 +2264,7 @@
   }
 
   function betterComboBadge(r,i) {
-    if (r.mainOnly || !(r.cost > 2)) return '';
+    if (r.mainOnly || !(r.cost > 0)) return '';
     const rolls = new Map();
     // 三同也满足两同，优先保留完整的三同提示。
     const alt = otherPlan(r.gear,r.targetSubs,3,rolls,r)
@@ -2213,11 +2274,13 @@
     const id='fl-alt-tip-'+i;
     return '<div class="fl-better" tabindex="0" role="group" aria-label="'+label+'" aria-describedby="'+id+'">'+
       label+lang('：',': ')+comboHtml(r.gear.main,Array(alt.n).fill(alt.skill))+
-      (alt.drinks ? '<span class="fl-needs-drink">'+lang('需饮料','Drink')+'</span>' : '')+
+      (alt.drinks || alt.chunks ? '<span class="fl-needs-drink">'+(alt.chunks?lang('需碎片','Chunks'):lang('需饮料','Drink'))+'</span>' : '')+
       comboStepsTip(r,alt,id)+'</div>';
   }
 
   function runFilter() {
+    filterState.lastHtml='';
+    filterState.lastShown=[];
     var db = window.GEAR_DATA ? window.GEAR_DATA.load() : null;
     var all = db ? window.GEAR_DATA.list(db).filter(function (g) { return g.seed != null && g.brand; }) : [];
     var quick = filterState.quick;
@@ -2337,8 +2400,7 @@
           '<td><div class="fl-name">' + gearImg(r.gear) + '<span class="fl-item-name">' + esc(gearDisplayName(r.gear.name)) + '</span>' +
           '<span class="calc-ap">' + esc(slotCn(r.gear.slot)) + '</span>' +
           '<span class="fl-badges">' + subSlotBadge(r.gear) +
-          (isDoneGear(r.gear) ? '<span class="calc-rate">已完成装备</span>' : '') +
-          (isTodoGear(r.gear) ? '<span class="calc-rate">待完成装备</span>' : '') + '</span>' +
+          GearTargets.badges({slot:r.gear.slot,name:r.gear.name}) + '</span>' +
           betterComboBadge(r,i) + '</div></td>' +
           '<td>' + comboHtml(r.gear.main, r.targetSubs) + '</td>' +
           '<td class="num fl-cost">' + (r.mainOnly ? '—' : r.cost) + '</td>' +
@@ -2362,6 +2424,7 @@
       }).join('') + '</tbody></table>');
     $('#flOut').innerHTML = __flHtml;
     filterState.lastHtml = __flHtml;
+    filterState.occupied=occupiedGearKeys();
 
     try {
       if (new URLSearchParams(location.search).get('sim') === 'fl') {
@@ -2374,9 +2437,11 @@
     restoreFilterHandlers();
   }
 
-  function renderSeed() {
+  function renderSeed(mode) {
     var root = $('#calcSeedBody');
     if (!root) return;
+    seedMode=mode;
+    $('#view-'+$('.nav[data-smode="'+mode+'"]').dataset.view).append(root);
     var choices = gearChoices();
     var opts = choices.map(function (c) {
       var dn = (window.I18N && I18N.lang !== 'zh') ? I18N.nGear(c.label) : c.label;
@@ -2384,11 +2449,6 @@
     }).join('');
 
     root.innerHTML =
-      '<div class="tabs" id="csModes" style="margin-bottom:12px">' +
-      '<div class="tab' + (seedMode === 'predict' ? ' on' : '') + '" data-smode="predict">装备种子预测</div>' +
-      '<div class="tab' + (seedMode === 'filter' ? ' on' : '') + '" data-smode="filter">最优装备筛选</div>' +
-      '<div class="tab" data-smode="recover">装备种子找回</div>' +
-      '</div>' +
       '<div id="csPredict">' +
       '<div class="bar col">' +
       '<div class="frow" id="csRow1">' +
@@ -2518,15 +2578,11 @@
         switchSeedTab(t.dataset.stab, true);
       });
     });
-    $$('#csModes .tab').forEach(function (t) {
-      t.addEventListener('click', function () { switchSeedMode(t.dataset.smode); });
-    });
-    var qtab = null, qmode = null;
+    var qtab = null;
     try {
       var q = new URLSearchParams(location.search);
-      qtab = q.get('tab'); qmode = q.get('mode');
+      qtab = q.get('tab');
     } catch (e) {}
-    if (qmode === 'filter' && seedMode !== 'filter') seedMode = 'filter';
     switchSeedMode(seedMode);
     switchSeedTab(seedTabs.includes(qtab) ? qtab : (seedTab || 'list'), !!qtab || !selected);
   }
@@ -2651,7 +2707,9 @@
 
   /* ================= 视图挂载 ================= */
   var RENDERERS = {
-    'calc-seed': renderSeed,
+    'calc-seed': ()=>renderSeed('predict'),
+    'calc-filter': ()=>renderSeed('filter'),
+    'calc-recover': ()=>renderSeed('recover'),
     'calc-build': renderBuild,
     'calc-object': renderObject
   };
@@ -2668,13 +2726,13 @@
     render: renderView,
     seedsChanged: seedsChanged,
     wselHtml,bindWsel,weaponClasses,skillFullName,
-    filterPopularGear(main,subs) {
+    filterPopularGear(main,subs,slot) {
       if (main && !G.skills[main] || subs.length>3 || subs.some(s=>!G.wheel.includes(s))) return;
       filterState=filters.target=newFilterState(false);
       filterState.main=main;
       subs.forEach((s,i)=>filterState.subs[i]=s);
-      seedMode='filter';
-      $('.nav[data-view="calc-seed"]').click();
+      if(slot)filterState.slots=[slot];
+      $('.nav[data-view="calc-filter"]').click();
       runFilter();
       window.scrollTo(0,0);
     },
@@ -2687,7 +2745,7 @@
       $('.nav[data-view="calc-build"]').click();
       window.scrollTo(0,0);
     },
-    addRoutes, applyBuild, gearImageFile:gearFileOf, compareRoutes, mainWeaponIcon, subWeaponIcon, specialWeaponIcon, weaponDisplayName, subDisplayName, specialDisplayName,
+    addRoutes, routeSteps, subSlotBadge, applyBuild, gearImageFile:gearFileOf, compareRoutes, mainWeaponIcon, subWeaponIcon, specialWeaponIcon, weaponDisplayName, subDisplayName, specialDisplayName,
     searchRoute: searchRoute,
     nextRoll: nextRoll,
     rollSequence: rollSequence,
@@ -2711,10 +2769,9 @@
   // 支持用 #calc-seed 这类 hash 直接打开对应页
   function activateFromHash() {
     var h = String(location.hash || '').replace('#', '');
+    if(h==='calc-seed' && new URLSearchParams(location.search).get('mode')==='filter')h='calc-filter';
     if (VIEWS.indexOf(h) < 0) return;
-    $$('.nav').forEach(function (x) { x.classList.toggle('active', x.dataset.view === h); });
-    $$('.view').forEach(function (v) { v.classList.toggle('active', v.id === 'view-' + h); });
-    renderView(h);
+    $('.nav[data-view="'+h+'"]')?.click();
   }
   try {
     if (new URLSearchParams(location.search).get('sim') === 'addtodo') {

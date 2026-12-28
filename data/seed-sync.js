@@ -76,30 +76,63 @@
     return rows.reverse();
   }
 
-  function undo(history, key, item, id) {
+  // 一次勾选可能推进多步。减号只扣掉最近一次推进中的一步，保留其余推进的原始顺序。
+  function applyRecord(active,row){
+    if(row.kind==='apply')active.set(row.id,row);
+    if(row.kind!=='undo')return;
+    if(!row.reductions){active.delete(row.id);return;}
+    for(const {id,left} of row.reductions){
+      if(left && active.has(id)){
+        const old=active.get(id);
+        active.set(id,{...old,total:old.total||old.count,count:left});
+      }
+      else active.delete(id);
+    }
+  }
+  function undo(history, key, item, id, amount) {
     const active = new Map();
     let base, latest;
     for (const row of branch(history,key)) {
-      if (row.kind === 'apply') {
-        if (!active.size) base = row.before;
-        active.set(row.id,row);
-      } else if (row.kind === 'undo') active.delete(row.id);
+      if (row.kind === 'apply' && !active.size) base = row.before;
+      if (row.kind === 'apply' || row.kind === 'undo') applyRecord(active,row);
       else active.clear();
       latest = row.after;
     }
-    const original = active.get(id);
-    if (!original || latest !== item.seed) return null;
+    if (latest !== item.seed) return null;
+    const reductions=[];
+    let original=active.get(id);
+    if(amount){
+      let remaining=amount;
+      for(const r of [...active.values()].reverse()){
+        if(r.type!=='seed' || (r.track||r.id)!==id)continue;
+        original=r;
+        const take=Math.min(remaining,r.count);
+        reductions.push({id:r.id,left:r.count-take});
+        remaining-=take;
+        if(!remaining)break;
+      }
+      if(!reductions.length)return null;
+      amount-=remaining;
+    }
+    if (!original) return null;
     // 取消中间一步时，后续饮料的命中判定也可能变化，不能直接减去原步数。
     let after = base, replayed = 0, later = false;
+    const reduced=new Map(reductions.map(r=>[r.id,r.left]));
     for (const row of active.values()) {
-      if (row.id === id) { later = true; continue; }
+      if (reduced.has(row.id)) {
+        after=advance(after,item.brand,{type:'seed',count:reduced.get(row.id)}).after;
+        later=true;
+        continue;
+      }
+      if (!amount && row.id === id) { later = true; continue; }
       if (later) replayed++;
       after = advance(after,item.brand,row).after;
     }
-    return {type:original.type,drink:original.drink,count:original.count,after,replayed};
+    return {type:original.type,drink:original.drink,count:amount||original.count,after,replayed,
+      reductions:amount?reductions:undefined};
   }
 
-  function sync(db, gear, step, checked, index) {
+  function sync(db, gear, step, checked, index, delta) {
     if (!step.seedSync && !['seed','drink','no_drink'].includes(step.t)) return {};
     const id = checked ? uid() : step.seedSync;
     delete step.seedSync;
@@ -110,21 +143,28 @@
     if (!item?.seed) return {message:tr('装备库中没有对应的有效种子，仅更新制作进度','No matching seed. Only progress updated.')};
     const history = db.seedHistory ||= [];
     const row = {time:Date.now(),kind:checked?'apply':'undo',key,id,index,before:item.seed};
+    if (delta) {
+      step.seedTrack ||= id;
+      row.track=step.seedTrack;
+      row.progress=step.seedProgress;
+      row.total=step.x;
+    }
     if (checked) {
       if (step.t === 'seed' && (!Number.isSafeInteger(step.x) || step.x<0 || step.x>1000000))
         throw Error(tr('请核对更新种子的次数','Check the seed advance count.'));
       row.type = step.t;
       if (step.t === 'drink') row.drink = step.d || 'Unknown';
-      if (step.t === 'seed') row.count = step.x;
+      if (step.t === 'seed') row.count = delta || step.x;
       Object.assign(row,advance(item.seed,item.brand,row));
       if (step.seedTrack) row.track = step.seedTrack;
-      step.seedSync = id;
+      step.seedSync = delta ? step.seedTrack : id;
     } else {
       step.seedTrack ||= id;
-      const result = undo(history,key,item,id);
+      const result = undo(history,key,item,id,delta ? -delta : 0);
       if (!result) return {message:tr('种子已另行修改或记录缺失，仅撤销进度，保留当前种子',
         'Seed changed separately or history missing. Only progress reverted.')};
       Object.assign(row,result);
+      if(delta && step.seedProgress)step.seedSync=step.seedTrack;
     }
     history.push(row);
     item.seed = row.after;
@@ -138,7 +178,11 @@
     let saved = false;
     try {
       if (gears !== GEARS || dones !== DONE) {
-        GEARS = gears;
+        // 勾选、撤销、退回待完成和历史还原都在保存前刷新剩余饮料分类。
+        GEARS = gears.map(g=>{
+          const drink = drinkGroup(g.steps);
+          return drink === g.drink ? g : {...g,drink};
+        });
         DONE = dones;
         if (!saveStore()) throw Error(tr('进度保存失败，请检查本地存储空间','Unable to save progress. Check browser storage.'));
         saved = true;
@@ -155,16 +199,25 @@
     }
   }
 
-  function toggle(gear, index, checked, reopen=false) {
+  function toggle(gear, index, checked, reopen=false, change=0) {
     const current = gear.steps[index];
-    if (!current || !!current.ok === checked) return;
+    if (!current || (!change && !!current.ok === checked)) return;
     let result;
     try {
       const db = D.load();
       const step = {...current,ok:checked?1:0};
+      let delta=0;
+      if(step.t==='seed' && step.x>1){
+        const previous=current.ok?step.x:current.seedProgress||0;
+        const progress=change?previous+change:checked?step.x:0;
+        if(!Number.isSafeInteger(progress) || progress<0 || progress>step.x || previous===progress)return;
+        step.seedProgress=progress;
+        step.ok=progress===step.x?1:0;
+        delta=progress-previous;
+      }
       const next = {...gear,steps:gear.steps.slice()};
       next.steps[index] = step;
-      result = sync(db,next,step,checked,index);
+      result = sync(db,next,step,delta?delta>0:checked,index,delta);
       if (reopen) {
         delete next.finishIndex;
         next._k = 'reopen_'+uid();
@@ -194,10 +247,11 @@
     if (sources[row.kind]) return sources[row.kind];
     const label = row.type === 'drink' ? (row.drink==='Unknown'?tr('喝饮料','Drink'):CALC.skillName(row.drink)+tr('饮料',' ticket'))
       : row.type === 'no_drink' ? tr('不喝饮料','No drink') : tr('更新种子','Advance');
-    if (row.kind === 'undo') return tr('撤销 · ','Undo · ')+label+
+    const progress=row.total?' · '+row.progress+'/'+row.total:'';
+    if (row.kind === 'undo') return tr('撤销 · ','Undo · ')+label+(row.total?' −'+row.count+progress:'')+
       (row.replayed ? tr(' · 重算后续 '+row.replayed+' 步',' · Replayed '+row.replayed) : '');
     const hit = row.type==='drink' ? row.hit ? tr('命中','Hit') : tr('未命中','Miss') : '';
-    return [label,hit,'+'+row.count].filter(Boolean).join(' · ');
+    return [label,hit,'+'+row.count].filter(Boolean).join(' · ')+progress;
   }
 
 
@@ -209,11 +263,14 @@
   // 手动改种不会取消制作勾选。比较两段历史中仍被勾选的步骤，只改动有差异的部分。
   function checkedSteps(rows) {
     const active = new Map();
-    for (const r of rows) {
-      if (r.kind==='apply') active.set(r.id,r);
-      if (r.kind==='undo') active.delete(r.id);
+    for (const r of rows) applyRecord(active,r);
+    const grouped=new Map();
+    for(const r of active.values()){
+      if(r.type!=='seed'){grouped.set(r.id,r);continue;}
+      const id=r.track||r.id;
+      grouped.set(id,{...r,total:r.total||r.count,count:(grouped.get(id)?.count||0)+r.count});
     }
-    return active;
+    return grouped;
   }
   function restoredProgress(db, key, target) {
     const before = checkedSteps(branch(db.seedHistory,key));
@@ -226,34 +283,39 @@
       const next = changes.get(g);
       next.steps[i] = step;
       if (checked) next.finishIndex = i;
-      notes.push(tr((checked?'勾选':'取消勾选')+'第 '+(i+1)+' 步',
-        (checked?'Check':'Uncheck')+' step '+(i+1)));
+      notes.push(step.t==='seed' && step.x>1
+        ? tr('第 '+(i+1)+' 步进度 ','Step '+(i+1)+' progress ')+(step.seedProgress||0)+'/'+step.x
+        : tr((checked?'勾选':'取消勾选')+'第 '+(i+1)+' 步',(checked?'Check':'Uncheck')+' step '+(i+1)));
     }
     for (const [id,r] of before) {
-      if (after.has(id)) continue;
+      if (after.has(id) && after.get(id).count===r.count) continue;
       const g = plans.find(g=>g.steps.some(s=>s.seedSync===id));
       if (!g) { missing++; continue; }
       const i = g.steps.findIndex(s=>s.seedSync===id);
       const step = {...g.steps[i],ok:0,seedTrack:r.track||id};
+      if(step.t==='seed')step.seedProgress=0;
       delete step.seedSync;
-      update(g,i,step,false);
+      if(!after.has(id))update(g,i,step,false);
     }
     for (const [id,r] of after) {
-      if (before.has(id)) continue;
+      if (before.has(id) && before.get(id).count===r.count) continue;
       const matches = [];
       for (const g of plans) {
         const steps = (changes.get(g)||g).steps;
         steps.forEach((s,i)=>{
-          if (s.ok || s.t!==r.type || (s.t==='seed' && s.x!==r.count) ||
+          if ((s.ok && s.seedSync!==id) || s.t!==r.type || (s.t==='seed' && s.x!==r.total) ||
               (s.t==='drink' && (s.d||'Unknown')!==r.drink)) return;
           // 旧版取消勾选后没有跟踪号，只匹配唯一的同部位、同序号、同操作步骤。
-          if (s.seedTrack ? s.seedTrack===(r.track||id) : !r.track && i===r.index)
+          if (s.seedSync===id || (s.seedTrack ? s.seedTrack===(r.track||id) : !r.track && i===r.index))
             matches.push({g,i,s});
         });
       }
       if (matches.length!==1) { missing++; continue; }
       const {g,i,s} = matches[0];
-      update(g,i,{...s,ok:1,seedSync:id,seedTrack:r.track||id},true);
+      const done=r.type!=='seed'||r.count===s.x;
+      const step={...s,ok:done?1:0,seedSync:id,seedTrack:r.track||id};
+      if(r.type==='seed')step.seedProgress=r.count;
+      update(g,i,step,done);
     }
     let gears = GEARS, dones = DONE;
     if (changes.size) {
