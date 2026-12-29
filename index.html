@@ -482,10 +482,13 @@ html[lang="en"] .ba-rowlabel{min-width:46px;width:auto}
   max-width:min(90vw,640px);padding:10px 16px;background:var(--panel2);border:1px solid var(--accent2);
   border-radius:10px;box-shadow:0 6px 24px #0005;pointer-events:none;font-size:13px}
 #seedNotice:empty{display:none}
-.card .undo-finish{font-size:12px;padding:4px 9px;align-self:flex-start}
 #seedHistory .calc-table th{width:auto}
 #seedHistory .calc-table{overflow:visible}
 #seedHistory [hidden]{display:none}
+.seed-section{margin:12px 0}
+.seed-section>summary{cursor:pointer;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel2);font-size:14px;font-weight:600;color:var(--text)}
+.seed-section[open]>summary{margin-bottom:10px}
+.seed-section>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #csTabs{flex-wrap:wrap}
 #csSeedHistory{margin-left:auto;padding:7px 14px;white-space:nowrap}
 #csFastControls:not([hidden]){display:grid;gap:10px;justify-items:start;font-size:13px}
@@ -1243,6 +1246,7 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
       <div class="modalfoot">
         <button class="danger" id="btnDelete">删除装备</button>
         <button class="ghost" id="btnGearHistory" aria-haspopup="dialog">种子历史</button>
+        <button class="ghost" id="btnUndoFinish" type="button">撤销完成</button>
         <span style="flex:1"></span>
         <button class="ghost" id="btnCancelEdit">取消</button>
         <button class="primary" id="btnSave">保存</button>
@@ -2184,7 +2188,6 @@ function renderDone(){
         </div>
       </div>
       ${comboHtml(g.main, g.subs)}
-      ${g.steps && g.finishIndex != null ? '<button class="ghost undo-finish">' + T('撤销完成') + '</button>' : ''}
       <div class="cardhint">${T('点击编辑')}</div>
     </div>`;
   grid.innerHTML = S.doneLayout === 'columns'
@@ -2393,11 +2396,6 @@ document.addEventListener('click', e => {
   if(tab && tab.dataset.layout){ S.todoLayout = tab.dataset.layout; renderTodo(); return; }
   /* 编辑入口：按钮或整卡点击（checkbox / 步骤 / 链接不触发） */
   const actEl = e.target.closest('[data-act]');
-  if(e.target.closest('.undo-finish') && actEl){
-    const done = DONE.find(d => d._k === actEl.dataset.k);
-    if(done) SEED_SYNC.toggle(done,done.finishIndex,false,true);
-    return;
-  }
   if(actEl && !e.target.closest('input,label.step,a,button.ghost')){
     if(actEl.dataset.act === 'edit'){
       const g = GEARS.find(x => x._k === actEl.dataset.k);
@@ -2552,6 +2550,17 @@ function openEditor(mode, g){
   $('#btnDelete').style.display = mode === 'new' ? 'none' : '';
   $('#btnGearHistory').style.display = mode === 'new' ? 'none' : '';
   $('#btnGearHistory').onclick = () => SEED_SYNC.openHistory(g);
+  $('#btnUndoFinish').style.display = mode === 'done' && g.steps && g.finishIndex != null ? '' : 'none';
+  $('#btnUndoFinish').textContent = T('撤销完成');
+  $('#btnUndoFinish').onclick = () => {
+    const done = DONE.find(d => d._k === g._k);
+    if(!done || !done.steps || done.finishIndex == null) return;
+    SEED_SYNC.toggle(done, done.finishIndex, false, true);
+    if(!DONE.includes(done)){
+      $('#modal').classList.remove('on');
+      S.editing = null;
+    }
+  };
   renderEditor();
 }
 

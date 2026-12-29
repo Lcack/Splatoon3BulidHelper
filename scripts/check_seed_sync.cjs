@@ -60,7 +60,13 @@ async function partial(page){
   await nav('library');
   await click('#libGrid input[data-si="1"]');
   assert.equal(await page.evaluate(()=>GEARS.length),0);
-  await nav('done');await click('.undo-finish');await check(3);
+  await nav('done');
+  assert.equal(await page.locator('#doneGrid button').filter({hasText:'撤销完成'}).count(), 0);
+  await click('#doneGrid [data-act="editdone"]');
+  assert.equal(await page.locator('#btnUndoFinish').isVisible(), true);
+  await click('#btnUndoFinish');
+  assert.equal(await page.locator('#modal').isVisible(), false);
+  await check(3);
   await nav('library');await click(box);await check(0);
   assert.deepEqual(errors,[]);
 }
@@ -184,7 +190,8 @@ async function test(page) {
   await click('#btnGearHistory');
   await page.keyboard.press('Escape');
   await click('#btnCancelEdit');
-  await click('.undo-finish');
+  await click('#doneGrid [data-act="editdone"]');
+  await click('#btnUndoFinish');
   await seed(271505119);
   await nav('gearlib');
   await click('.gl-card[data-key="head:样本"]');

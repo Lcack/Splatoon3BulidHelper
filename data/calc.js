@@ -1511,7 +1511,7 @@
   }
 
   var seedTab = 'list';
-  const seedTabs = ['list','timeline','fastest','plan','recover'];
+  const seedTabs = ['list', 'fastest', 'plan', 'recover'];
   var seedMode = 'predict';
   var seedReverse = false;
 
@@ -1528,10 +1528,7 @@
     var out = $('#csOut');
     if (!out) return;
     if (seedTab === 'list') updateSeed();
-    else if (seedTab === 'timeline') {
-      if (window.SEED_TIMELINE) window.SEED_TIMELINE.render(out, currentSeedState());
-      else out.innerHTML = '<div class="hint">时间线模块未加载。</div>';
-    } else if (seedTab === 'fastest') {
+     else if (seedTab === 'fastest') {
       renderFastest(out,currentSeedState());
     } else if (seedTab === 'plan') {
       if (window.SEED_PLANNER) window.SEED_PLANNER.render(out, currentSeedState());
@@ -2505,7 +2502,6 @@
       '</div>' +
       '<div class="tabs" id="csTabs" style="margin:4px 0 0">' +
       '<div class="tab' + (seedTab === 'list' ? ' on' : '') + '" data-stab="list">显示所有结果</div>' +
-      '<div class="tab' + (seedTab === 'timeline' ? ' on' : '') + '" data-stab="timeline">时间线</div>' +
       '<div class="tab' + (seedTab === 'fastest' ? ' on' : '') + '" data-stab="fastest">'+lang('最快技能组合','Fastest ability combos')+'</div>' +
       '<div class="tab' + (seedTab === 'plan' ? ' on' : '') + '" data-stab="plan">获取特定技能</div>' +
       '<div class="tab" data-stab="recover">'+lang('装备种子找回','Recover gear seed')+'</div>'+
@@ -2619,6 +2615,7 @@
       qtab = q.get('tab');
     } catch (e) {}
     switchSeedMode(seedMode);
+    if (qtab === 'timeline') qtab = 'list';
     switchSeedTab(seedTabs.includes(qtab) ? qtab : (seedTab || 'list'), !!qtab || !selected);
   }
 
@@ -2693,6 +2690,12 @@
           '" title="'+action+' · '+saveHex+'">' + action+'</button>') + '</td></tr>';
     }).join('');
 
+    const tableOpen = !$('#csTableSection') || $('#csTableSection').open;
+    const timelineOpen = !$('#csTimelineSection') || $('#csTimelineSection').open;
+    const timelineKey = JSON.stringify([st.seed, st.brandId, st.reverse, st.start, st.slots]);
+    const oldTimeline = $('#csTimelineSection');
+    const oldScroll = oldTimeline && oldTimeline.dataset.state === timelineKey ? oldTimeline.querySelector('.tl-scroll') : null;
+    const oldScrollLeft = oldScroll ? oldScroll.scrollLeft : null;
     $('#csOut').innerHTML =
       '<div class="calc-note">' + (window.I18N && I18N.lang !== 'zh' ? 'Brand: ' : '品牌：') +
       '<b>' + esc(brand ? brandDisplayName(st.brandId, brand.name) : st.brandId) + '</b>' +
@@ -2715,6 +2718,32 @@
       $('#csOut .calc-note').textContent = lang('回退会将该行的「反推种子」写入装备库。装备能力是从该种子模拟的下一抽，无法确认当时是否喝了饮料。',
         'Roll back saves the prior seed in this row. The ability is a simulated next roll. Past drink use is unknown.');
     }
+
+    const seedOut = $('#csOut');
+    const tableSection = document.createElement('details');
+    tableSection.id = 'csTableSection';
+    tableSection.className = 'seed-section';
+    tableSection.open = tableOpen;
+    const tableSummary = document.createElement('summary');
+    tableSummary.textContent = lang('所有结果', 'Results table');
+    tableSection.appendChild(tableSummary);
+    while (seedOut.firstChild) tableSection.appendChild(seedOut.firstChild);
+    seedOut.appendChild(tableSection);
+    const timelineSection = document.createElement('details');
+    timelineSection.id = 'csTimelineSection';
+    timelineSection.dataset.state = timelineKey;
+    timelineSection.className = 'seed-section';
+    timelineSection.open = timelineOpen;
+    const timelineSummary = document.createElement('summary');
+    timelineSummary.textContent = lang('时间线', 'Timeline (all drink tickets)');
+    timelineSection.appendChild(timelineSummary);
+    const timelineOut = document.createElement('div');
+    timelineSection.appendChild(timelineOut);
+    seedOut.appendChild(timelineSection);
+    if (window.SEED_TIMELINE) window.SEED_TIMELINE.render(timelineOut, st);
+    else timelineOut.textContent = lang('时间线模块未加载。', 'Timeline module not loaded.');
+    const newScroll = timelineOut.querySelector('.tl-scroll');
+    if (newScroll && oldScrollLeft !== null) newScroll.scrollLeft = oldScrollLeft;
 
     $$('#csOut button[data-saveseed]').forEach(function (b) {
       b.addEventListener('click', function () {

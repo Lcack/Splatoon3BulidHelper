@@ -55,16 +55,16 @@
       container.innerHTML = '<div class="hint">先填种子和装备。</div>';
       return;
     }
-    // 找回页没有饮料筛选，仍显示所有可能的抽取。
-    var drinks = Array.isArray(st.drinks) ? st.drinks : (C.G?.wheel || []);
+    // 时间线固定显示所有饮料券，不受结果表格筛选影响。
+    var drinks = C.G?.wheel || [];
     // 保持连线从左到右表示真实抽取方向，反向查看时将靠近当前的节点放在右端。
     var seeds = st.window || C.seedWindow(st);
     if (st.reverse) {
       seeds.reverse();
     } else if (!st.window && drinks.length) {
       // 命中判定只取决于种子。补齐连续喝饮料抽取指定次数所需的节点。
-      const rolls = C.rollSequence(seeds[0],st.brandId,drinks[0],st.slots);
-      const last = rolls[rolls.length-1].offset;
+      const sequences = [null].concat(drinks).map(d => C.rollSequence(seeds[0], st.brandId, d, st.slots));
+      const last = Math.max(...sequences.map(rolls => rolls[rolls.length - 1].offset));
       while (seeds.length <= last) seeds.push(C.advance(seeds[seeds.length-1]));
     }
     const N = seeds.length-1;
