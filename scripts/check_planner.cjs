@@ -173,7 +173,7 @@ async function checkFastest(page){
   assert.equal(await page.locator('#csOptions input#csFastScan[type=number]').count(),1);
   assert.ok(await page.evaluate(()=>$('#csFastScan').getBoundingClientRect().bottom <
     $('#csFastChunks').closest('label').getBoundingClientRect().top));
-  assert.deepEqual(await page.locator('#csTabs .tab').evaluateAll(nodes=>nodes.map(n=>n.dataset.stab)),['list','timeline','fastest','plan','recover']);
+  assert.deepEqual(await page.locator('#csTabs .tab').evaluateAll(nodes=>nodes.map(n=>n.dataset.stab)),['list','fastest','plan','recover']);
   assert.ok(await page.locator('#csDirection').isHidden());
   const best=n=>'[data-fast-size="'+n+'"] details:first-of-type';
   const positions=n=>page.locator(best(n)+' li b').allTextContents();
@@ -265,7 +265,8 @@ async function checkFastest(page){
   await click(best(3)+' button');
   await click('#atGo');
   assert.deepEqual(await page.evaluate(()=>GEARS.at(-1).plan.subs),Array(3).fill('RespawnSpecialGauge_Save'));
-  await click('[data-stab=timeline]');
+  await click('[data-stab=list]');
+  assert.ok(await page.locator('#csTimelineSection .tl-svg').isVisible());
   assert.ok(await page.locator('#csDirection').isVisible());
   assert.ok(await page.locator('#csFastControls').isHidden());
 }

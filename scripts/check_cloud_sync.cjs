@@ -19,22 +19,29 @@ async function github(route,url){
   }
   if(url.pathname===api+'/commits'){
     assert.equal(url.searchParams.get('path'),'splat3-helper.json');
-    return send(versions.slice().reverse().map(v=>({sha:v.commit,commit:{message:v.message,committer:{date:v.save.savedAt}}})));
+    const offset=(Number(url.searchParams.get('page'))-1)*10;
+    return send(versions.slice().reverse().slice(offset,offset+10).map(v=>({sha:v.commit,commit:{message:v.message,committer:{date:v.save.savedAt}}})));
   }
   if(url.pathname.startsWith(api+'/git/blobs/')){
-    assert.ok(url.pathname.endsWith(latest.sha));
-    return send({sha:latest.sha,encoding:'base64',content:latest.content});
+    const v=versions.find(r=>url.pathname.endsWith(r.sha));assert.ok(v);
+    return send({sha:v.sha,encoding:'base64',content:fault==='corrupt'&&v===latest?'e30=':v.content});
   }
-  assert.equal(url.pathname,api+'/contents/splat3-helper.json');
   if(method==='GET'){
+    assert.ok([api+'/contents',api+'/contents/splat3-helper.json'].includes(url.pathname));
     reads++;
-    const ref=url.searchParams.get('ref');
-    const v=ref?versions.find(r=>r.commit===ref):latest;
+    const ref=url.searchParams.get('ref'), historical=ref && ref!=='main';
+    const v=historical?versions.find(r=>r.commit===ref):latest;
     if(!v && fault==='empty')return send({message:'Git Repository is empty.'},409);
     if(!v)return send({},404);
-    return send({sha:fault==='changed'&&!ref?sha(999):v.sha,type:'file',size:v.size,encoding:v.size>1048576?'none':'base64',
-      content:fault==='corrupt'&&!ref?'e30=':v.size>1048576?'':v.content});
+    const meta={name:'splat3-helper.json',type:'file',size:v.size,sha:v.sha};
+    if(fault==='changed'&&!historical)meta.sha=sha(999);
+    if(fault==='badsha')meta.sha='';
+    if(fault==='large')meta.size=11534336;
+    if(fault==='directory')meta.type='dir';
+    if(fault==='missingType')delete meta.type;
+    return send(url.pathname===api+'/contents'?[meta]:meta);
   }
+  assert.equal(url.pathname,api+'/contents/splat3-helper.json');
   assert.equal(method,'PUT');
   const payload=req.postDataJSON();
   assert.equal(payload.sha,latest?.sha);
@@ -46,11 +53,13 @@ async function github(route,url){
   assert.ok(!('splat3_theme' in save.data));
   const version={sha:sha(versions.length+10),commit:sha(versions.length+200),save,content,size:bytes.length,message:payload.message};
   versions.push(version);
-  return send({content:{sha:version.sha}},latest?200:201);
+  return send({content:{sha:version.sha},commit:{sha:version.commit}},latest?200:201);
 }
-async function device(browser,local,width){
+async function device(browser,local,width,automatic=false){
   const page=await browser.newPage({locale:'zh-CN',viewport:{width,height:1000},hasTouch:width<1000});
   page.setDefaultTimeout(7500);
+  if(automatic)await page.clock.install();
+  else await page.addInitScript(()=>localStorage.setItem('gbh.cloud.auto','0'));
   page.on('pageerror',err=>errors.push(err.message));
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url());
@@ -86,6 +95,47 @@ async function device(browser,local,width){
   await settings();
   assert.ok(await page.evaluate(()=>$('#cloudSync').scrollWidth<=$('#cloudSync').clientWidth));
   return {page,click,settings,status,choice,load,memo,tokenNote,sync:()=>click('#cloudSyncNow'),check:()=>click('#cloudCheck')};
+}
+async function checkAuto(browser){
+  versions.length=0;
+  const a=await device(browser,true,1280,true),p=a.page;
+  assert.equal(await p.isChecked('#cloudAuto'),true);
+  assert.equal(await p.inputValue('#cloudMinutes'),'1');
+  await a.click('#cloudRemember');await a.tokenNote('已保存');
+  await p.evaluate(()=>{saveStore();saveProgressValue(PLAN_KEY,'首次');});
+  await p.clock.fastForward(61000);
+  assert.equal(versions.length,0);
+  await a.sync();await a.choice('upload');await a.status('已上传');
+  await p.evaluate(()=>{saveProgressValue(PLAN_KEY,'一');saveProgressValue(PLAN_KEY,'二');});
+  await p.clock.fastForward(2300);
+  await p.waitForFunction(()=>document.querySelector('#cloudSummary').textContent.includes('备忘录 1 字'));
+  assert.equal(versions.length,2);
+  assert.equal(versions[1].save.data.splat3_gear_plan,'二');
+  await p.clock.fastForward(60500);await a.status('自动检查');
+  assert.equal(versions.length,2);
+  const remote=value=>{
+    const save=structuredClone(versions.at(-1).save);
+    save.data.splat3_gear_plan=value;
+    const bytes=Buffer.from(JSON.stringify(save));
+    versions.push({sha:sha(66+versions.length),commit:sha(99+versions.length),save,content:bytes.toString('base64'),size:bytes.length});
+  };
+  remote('云端更新');
+  await p.focus('#cloudMinutes');await p.clock.fastForward(60500);await a.status('编辑结束');
+  assert.equal(await a.memo(),'二');
+  await p.locator('#cloudMinutes').blur();
+  const reloaded=p.waitForEvent('load');
+  await p.clock.fastForward(60500);await reloaded;await a.tokenNote('已载入');
+  assert.equal(await a.memo(),'云端更新');
+  await p.locator('#cloudAuto').uncheck({force:true});
+  await p.evaluate(()=>saveProgressValue(PLAN_KEY,'未同步'));
+  await p.clock.fastForward(61000);assert.equal(versions.length,3);
+  remote('另一端修改');
+  await p.locator('#cloudAuto').check({force:true});
+  await a.status('两端都有修改');
+  assert.ok(await p.isVisible('#cloudAlert'));
+  assert.equal(await a.memo(),'未同步');
+  assert.equal(versions.length,4);
+  console.log('自动同步首次确认、操作合并、分钟检查、编辑保护、下载、关闭与冲突暂停检查通过');
 }
 (async()=>{
   const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});
@@ -131,6 +181,10 @@ async function device(browser,local,width){
     assert.equal(await a.page.getAttribute('#cloudToken','type'),'password');
     assert.equal(await a.page.inputValue('#cloudToken'),'');
     await a.settings(false);await a.sync();await a.status('一致');assert.equal(versions.length,1);
+    for(const [f,message] of [['badsha','版本号'],['directory','是目录'],['large','11.00 MB'],['missingType','一致']]){
+      fault=f;await a.check();await a.status(message);
+    }
+    fault='';
     await c.click('#cloudRemember');await c.tokenNote('已保存');
     for(const client of [b,c]){
       await client.memo('旧版');
@@ -139,16 +193,28 @@ async function device(browser,local,width){
       assert.deepEqual(await client.page.evaluate(()=>[GEARS[0].steps[0].seedProgress,GEAR_DATA.load().seedHistory.length]),[1,1]);
       await client.check();await client.status('一致');
     }
+    await c.click('#cloudHistory');await c.choice('copy');await c.choice('back');
+    await c.click('#cloudCancel');
     await c.memo('平板新进度');await c.sync();await c.status('已上传');
     assert.match(versions[1].message,/\[来源:(Windows|Mac|Linux) · Chrome · 线上网页\]/);
     await a.memo('本地未同步');await a.sync();await a.status('两端都有修改');
     await a.click('#cloudCancel');assert.equal(await a.memo(),'本地未同步');
     await b.sync();await b.load('download');assert.equal(await b.memo(),'平板新进度');
+    await b.click('#cloudHistory');
+    await b.page.waitForSelector('[data-choice="'+versions[0].commit+'"] .cloud-copy-tag');
+    assert.equal(await b.page.locator('[data-choice="copy"]').count(),0);
+    await b.click('#cloudCancel');
+    // 把同内容的旧版挤到第二页，模拟浏览器第一次核对早期提交。
+    for(let i=0;i<9;i++)versions.push({...versions[1],commit:sha(500+i)});
+    await b.click('#cloudHistory');await b.choice('next');
+    await b.page.waitForSelector('[data-choice="'+versions[0].commit+'"] .cloud-copy-tag');
+    assert.equal(await b.page.locator('[data-choice="copy"]').count(),0);
+    await b.click('#cloudCancel');versions.length=2;
     await a.sync();await a.choice('overwrite');await a.choice('upload');await a.status('已上传');
     assert.equal(versions.length,3);
     await a.click('#cloudHistory');
     const historyEntry=await a.page.locator('[data-choice="'+versions[0].commit+'"]').innerText();
-    assert.match(historyEntry,/提交: .+ · (Windows|Mac|Linux) · Chrome · 本地网页/);
+    assert.match(historyEntry,/提交：.+ · (Windows|Mac|Linux) · Chrome · 本地网页/);
     await a.choice(versions[0].commit);
     fault='changed';await a.choice('restore');await a.status('浏览历史期间云端已更新');
     assert.equal(await a.memo(),'本地未同步');
@@ -156,7 +222,14 @@ async function device(browser,local,width){
     await a.click('#cloudHistory');await a.choice(versions[0].commit);await a.load('restore');
     fault='';
     assert.equal(await a.memo(),first);assert.equal(versions.length,3);
-    await a.click('#cloudUndo');await a.load('undo');assert.equal(await a.memo(),'本地未同步');
+    assert.equal(await a.page.locator('#cloudUndo').count(),0);
+    await a.click('#cloudHistory');
+    const same='[data-choice="'+versions[2].commit+'"] .cloud-copy-tag';
+    assert.equal(await a.page.locator(same).innerText(),'与本机副本同版本');
+    assert.equal(await a.page.locator('[data-choice="copy"]').count(),0);
+    await a.choice(versions[2].commit);await a.choice('back');
+    await a.page.waitForSelector(same);
+    await a.choice(versions[2].commit);await a.load('restore');assert.equal(await a.memo(),'本地未同步');
     await a.memo('大'.repeat(380000));fault='race';await a.sync();await a.status('版本有变化');
     assert.equal(versions.length,3);
     fault='corrupt';await b.sync();await b.status('不兼容');assert.equal(await b.memo(),'平板新进度');
@@ -178,6 +251,8 @@ async function device(browser,local,width){
     assert.ok(versions.at(-1).size>1048576);
     await b.sync();await b.load('download');assert.equal((await b.memo()).length,380000);
     await b.click('#cloudForget');await b.sync();await b.status('请粘贴');
+    await b.click('#cloudHistory');await b.choice('copy');await b.load('undo');
+    assert.equal(await b.memo(),'平板新进度');
     assert.equal(await a.page.evaluate(p=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(p))||
       JSON.stringify(collectAllData()).includes(p),pat),false);
     await a.click('#cloudRemember');await a.tokenNote('已删除');
@@ -188,6 +263,7 @@ async function device(browser,local,width){
     await c.click('#cloudRemember');await c.page.fill('#cloudToken',pat);await c.tokenNote('已保存');
     fault='auth';await c.check();await c.status('已过期');fault='';
     await c.page.reload();await c.settings(false);await c.check();await c.status('请粘贴');
+    await checkAuto(browser);
     assert.deepEqual(errors,[]);
     console.log('本地文件、HTTPS 双端、空仓库、权限、版本冲突、历史恢复、撤销、种子记录、大文件、令牌隔离检查通过');
   }finally{await browser.close();}

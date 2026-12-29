@@ -108,7 +108,6 @@
     repo.value=localStorage.getItem(repoKey)||window.GBH_DEFAULT_REPO||'';
     msg(base?'上次同步基准 · '+base.repo+' · '+date(base.at)+' · '+base.sha.slice(0,8):
       '首次同步请从进度最新的本机开始。');
-    el('cloudUndo').hidden=!localStorage.getItem(undoKey);
   }
   initial();
   eye.append(el('skEye').querySelector('svg').cloneNode(true));
@@ -268,7 +267,7 @@
   const auto=el('cloudAuto'),minutes=el('cloudMinutes'),autoNote=el('cloudAutoNote'),notice=el('cloudAlert');
   const autoKey='gbh.cloud.auto',minutesKey='gbh.cloud.minutes',holdKey='gbh.cloud.hold';
   const resumeKey='gbh.cloud.resume';
-  let ticker,debounce,retry,changed=0;
+  let ticker,debounce,retry,editTimer,changed=0;
   const baseRecord=()=>JSON.parse(localStorage.getItem(baseKey)||'null');
   function autoStatus(){
     const hold=localStorage.getItem(holdKey);
@@ -294,12 +293,24 @@
   }
   function trigger(mode='auto'){
     if(!linked(baseRecord()))return;
+    if(mode==='auto' && (debounce || editTimer && edited()))return;
+    clearTimeout(editTimer);
+    editTimer=null;
     if(busy){retry=true;return;}
     run(mode);
   }
+  function waitForEdit(){
+    clearTimeout(editTimer);
+    editTimer=setTimeout(()=>{
+      editTimer=null;
+      if(!linked(baseRecord()))return;
+      if(edited())waitForEdit();
+      else trigger();
+    },2000);
+  }
   function soon(){
     clearTimeout(debounce);
-    debounce=setTimeout(()=>trigger('change'),2000);
+    debounce=setTimeout(()=>{debounce=null;trigger('change');},2000);
   }
   function schedule(){
     clearInterval(ticker);
@@ -383,7 +394,9 @@
     changes.set(holdKey,reason||null);
     changes.set('gbh.cloud.loaded','1');
     writeStorageChanges(changes);
-    if(auto.checked && !reason)sessionStorage.setItem(resumeKey,S.view);
+    if(auto.checked && !reason){
+      try{sessionStorage.setItem(resumeKey,S.view);}catch{/* 页面位置无法保留，存档已写入。 */}
+    }
     msg('已保存本机副本，正在载入存档…');
     location.reload();
   }
@@ -422,6 +435,19 @@
     if(!match)return '未记录设备来源';
     return [match[1],match[2],match[3]].filter(Boolean).join(' · ');
   }
+  // 提交号对应不可变的内容。只缓存摘要，避免每次打开历史都重新下载旧存档。
+  const digestKey='gbh.cloud.historyHashes';
+  const digests=new Map();
+  try{
+    for(const [id,value] of JSON.parse(localStorage.getItem(digestKey)||'[]'))
+      if(validSha(id)&&typeof value==='string')digests.set(id,value);
+  }catch{/* 缓存不可用时按需读取历史版本。 */}
+  function rememberDigest(id,value){
+    if(!validSha(id)||!value)return;
+    digests.set(id,value);
+    while(digests.size>100)digests.delete(digests.keys().next().value);
+    try{localStorage.setItem(digestKey,JSON.stringify([...digests]));}catch{/* 不影响同步。 */}
+  }
   async function upload(ctx,local,remote){
     unchanged(local);
     msg('正在上传本机存档…');
@@ -430,28 +456,100 @@
     const result=await request(ctx,'/contents/'+file,payload);
     if(!validSha(result.content?.sha))fail('未能确认上传结果，请重新检查版本。');
     synced(ctx,{sha:result.content.sha,hash:local.hash});
+    rememberDigest(result.commit?.sha,local.hash);
     msg('已上传 · '+date(local.save.savedAt)+' · '+result.content.sha.slice(0,8));
     summary.textContent=describe(local.save);
   }
-  async function history(ctx,local){
-    // 即使最新 JSON 损坏，仍允许浏览之前的提交。
-    const head=await metadata(ctx);
-    msg('查看历史版本 · '+ctx.repo);
-    let page=1;
+  async function restoreCopy(local){
+    const undo=JSON.parse(localStorage.getItem(undoKey));
+    canonical(undo.save);
+    const action=await choose('本机副本',['当前 · '+describe(local.save),'副本 · '+date(undo.save.savedAt)+' · '+describe(undo.save),
+      '仅替换本机，当前数据将保留为新副本。'],[['back','返回列表'],['undo','恢复到本机',true]]);
+    if(action==='undo')replaceLocal(local,undo.save,undo.base,'已恢复本机副本');
+    else if(!action)msg('已取消恢复。');
+    return action;
+  }
+  async function markCopy(ctx,entries,copy,active){
+    // 仅核对此页，关闭弹窗或翻页后停止。保存时间与卡片临时编号由 hash 统一忽略。
+    const cached=entries.find(([id])=>digests.get(id)===copy.hash);
+    if(cached)entries=[cached];
+    for(const [id] of entries){
+      if(!active() || !validSha(id))return;
+      let digest=digests.get(id);
+      if(!digest){
+        try{
+          const version=await readCloud(ctx,id,copy.base);
+          digest=version.hash;
+          rememberDigest(id,digest);
+        }catch{
+          // 删除文件、旧格式或损坏的提交不能阻止查看其他版本。
+          if(!credential || navigator.onLine===false)break;
+          continue;
+        }
+      }
+      if(!active())return;
+      if(digest===copy.hash){
+        copy.matched=true;
+        const tag=document.createElement('span');
+        tag.className='cloud-copy-tag';
+        tag.textContent='与本机副本同版本';
+        body.querySelector('[data-choice="copy"]')?.remove();
+        body.querySelector('[data-choice="'+id+'"]').append(tag);
+        return;
+      }
+    }
+    if(active() && !copy.matched)body.querySelector('[data-choice="copy"]')?.removeAttribute('hidden');
+  }
+  async function history(local){
+    let ctx,head,page=1;
+    let copy;
+    try{
+      const undo=JSON.parse(localStorage.getItem(undoKey));
+      if(undo)copy={hash:await hash(undo.save),base:JSON.parse(undo.base||'null'),matched:false};
+    }catch{/* 本机副本损坏时仍可查看云端历史。 */}
     while(true){
-      const list=await request(ctx,'/commits?path='+file+'&sha='+encodeURIComponent(ctx.branch)+'&per_page=10&page='+page);
+      let list=[],warning='';
+      try{
+        if(!ctx){
+          // 即使最新 JSON 损坏，仍允许浏览之前的提交。
+          ctx=await connect();
+          head=await metadata(ctx);
+          msg('查看历史版本 · '+ctx.repo);
+        }
+        list=await request(ctx,'/commits?path='+file+'&sha='+encodeURIComponent(ctx.branch)+'&per_page=10&page='+page);
+      }catch(error){
+        if(!copy)throw error;
+        ctx=null;
+        warning=error.message;
+        msg(warning,true);
+      }
       const entries=list.filter(c=>validSha(c.sha)).map(c=>[
         c.sha,
         '提交：'+date(c.commit.committer.date)+' · '+commitSource(c.commit.message)+' · '+c.sha.slice(0,8)
       ]);
+      const versions=entries.slice();
+      if(copy && (warning || !copy.matched && list.length<10))entries.unshift(['copy','本机副本 · 上次替换前']);
       const buttons=[];
       if(page>1)buttons.push(['prev','较新版本']);
       if(list.length===10)buttons.push(['next','更早版本']);
-      const choice=await choose('历史版本 · 第 '+page+' 页',[entries.length?'选择版本查看内容摘要。':'这一页没有更多版本。'],buttons,entries);
+      const selection=choose('历史版本 · 第 '+page+' 页',[warning || (entries.length?'选择版本查看内容摘要。':'这一页没有更多版本。')],buttons,entries);
+      let active=true;
+      if(copy && versions.length){
+        const fallback=body.querySelector('[data-choice="copy"]');
+        if(fallback)fallback.hidden=true;
+        void markCopy(ctx,versions,copy,()=>active && dialog.open);
+      }
+      const choice=await selection;
+      active=false;
       if(!choice)return;
+      if(choice==='copy'){
+        if(await restoreCopy(local)==='back')continue;
+        return;
+      }
       if(choice==='prev'){page--;continue;}
       if(choice==='next'){page++;continue;}
       const selected=await readCloud(ctx,choice);
+      rememberDigest(choice,selected.hash);
       const result=await choose('恢复历史版本 · '+choice.slice(0,8),[
         '本机 · '+describe(local.save),'历史 · '+date(selected.save.savedAt)+' · '+describe(selected.save),
         '仅替换本机并保留一份撤销副本。其他设备不会改变。再次同步可发布为新版本。'
@@ -479,16 +577,8 @@
       const local={save:localSave()};
       local.hash=await hash(local.save);
       if(automatic && (!linked(base)||mode==='change' && local.hash===base.hash))return;
-      if(mode==='undo'){
-        const undo=JSON.parse(localStorage.getItem(undoKey));
-        canonical(undo.save);
-        if(await choose('恢复上次本机存档',['本机 · '+describe(local.save),'副本 · '+date(undo.save.savedAt)+' · '+describe(undo.save),
-          '仅替换本机，当前数据将保留为新副本。'],[['undo','恢复本机副本',true]]))replaceLocal(local,undo.save,undo.base,'已恢复本机副本');
-        else msg('已取消恢复。');
-        return;
-      }
+      if(mode==='history')return await history(local);
       const ctx=await connect();
-      if(mode==='history')return await history(ctx,local);
       if(automatic && (base.id!==ctx.id || base.branch!==ctx.branch)){hold('仓库或默认分支已更换');return;}
       const remote=await readCloud(ctx,null,automatic?base:null);
       const canApply=()=>linked(base) && changed===revisionAtStart && baseRecord()?.sha===base.sha;
@@ -503,7 +593,7 @@
         }else if(state==='pull'){
           if(edited()){
             msg('云端有新进度，编辑结束后再载入。');
-            setTimeout(()=>trigger(),5000);
+            waitForEdit();
             return;
           }
           const head=await metadata(ctx);
@@ -552,5 +642,4 @@
   el('cloudCheck').onclick=()=>run('check');
   el('cloudSyncNow').onclick=()=>run('sync');
   el('cloudHistory').onclick=()=>run('history');
-  el('cloudUndo').onclick=()=>run('undo');
 })();

@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>装备工作台 · 原型</title>
+<title>Splatoon3装备工作台</title>
+<link rel="icon" type="image/png" href="assets/weapon-type/IconTypeWpn_00.png">
+<link rel="apple-touch-icon" href="assets/weapon-type/IconTypeWpn_00.png">
 <style>
 :root{
   --bg:#191a1c; --panel:#232427; --panel2:#2b2d31; --border:#3a3d42;
@@ -902,6 +904,8 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
 #cloudDialog{width:min(620px,92vw);padding:18px;max-height:84vh;overflow:auto}
 #cloudDialog .frow{padding:14px 0 0;justify-content:flex-end}
 #cloudBody button{display:block;width:100%;text-align:left;margin:6px 0}
+#cloudBody button[hidden]{display:none}
+.cloud-copy-tag{display:inline-block;margin-left:8px;padding:1px 7px;border:1px solid currentColor;border-radius:12px;color:var(--accent);font-size:12px;white-space:nowrap}
 #cloudSync [hidden]{display:none}
 #cloudStatus{font-size:14px;overflow-wrap:anywhere}
 #cloudStatus[data-error="true"]{color:#e06767}
@@ -1108,7 +1112,6 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
             <button id="cloudSyncNow" class="primary">一键同步</button>
             <button id="cloudCheck">检查版本</button>
             <button id="cloudHistory">历史版本</button>
-            <button id="cloudUndo" hidden>恢复上次本机存档</button>
             <div class="frow token-tools">
               <label class="switchline"><span class="sw"><input type="checkbox" role="switch" id="cloudRemember" autocomplete="off"><span class="sl"></span></span>记住 Token</label>
               <button id="cloudForget" class="ghost" hidden>清除令牌</button>
@@ -1127,7 +1130,7 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
             <p>同步装备库、玩家 ID、种子和历史、制作进度、配装、收藏、待做组合、备忘录、经验与权重等。文件以明文存入私有仓库的 splat3-helper.json。Token、SeedKey、主题和语言留在本机。</p>
             <p>在 GitHub <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">创建 Fine-grained Token</a>，选择 Only select repositories，仅勾选这个私有仓库。将 Contents 设为 Read and write。</p>
             <p>只在自己的设备上开启「记住 Token」。令牌只保存在当前浏览器，不随备份导出或跨设备同步。同一网站的脚本仍可能读取令牌。关闭开关会删除保存的副本，点「清除令牌」也会清空当前页面。</p>
-            <p>恢复历史只替换本机，再次同步才会发布。每次替换前保留最近一份本机副本。已打开的其他标签页请刷新后再编辑。</p>
+            <p>恢复历史只替换本机，再次同步才会发布。与本机副本相同的版本会在历史列表中标记。没有匹配时，最后一页会单独列出本机副本。已打开的其他标签页请刷新后再编辑。</p>
           </details>
         </div>
         <dialog class="ink-dialog" id="cloudDialog" aria-labelledby="cloudTitle">
@@ -3041,7 +3044,7 @@ if(window.GEAR_DATA && DrinkPlan.refreshExpansions(GEAR_DATA.load())){saveStore(
 <script src="data/composition.js?v=5"></script>
 <script src="data/settings.js?v=11"></script>
 <script src="personal/cloud.js" onerror="window.__noCloudConfig=1"></script>
-<script src="data/cloud-sync.js?v=3"></script>
+<script src="data/cloud-sync.js?v=5"></script>
 <script src="data/collection.js?v=1"></script>
 <script src="data/gearlib.js?v=10"></script>
 <script src="data/seed-extra.js?v=17"></script>

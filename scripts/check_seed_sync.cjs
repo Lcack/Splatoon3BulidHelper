@@ -240,7 +240,7 @@ async function test(page) {
   await click('#csDirection [data-direction=reverse]');
   assert.deepEqual(await checkTable(true),widths);
   const reverseSeeds = ()=>page.locator('#csOut [data-saveseed]').evaluateAll(bs=>bs.map(b=>Number(b.dataset.saveseed)));
-  const timeline = ()=>page.locator('#csOut [data-position]').evaluateAll(nodes=>
+  const timeline = ()=>page.locator('#csTimelineSection [data-position]').evaluateAll(nodes=>
     nodes.map(n=>[Number(n.dataset.position),parseInt(n.textContent.split('0x')[1],16)]));
   assert.deepEqual(await reverseSeeds(),[1500805671,1147115903,1889345756,3764294230]);
   assert.deepEqual((await positions()).map(p=>p[0]),['0','-1','-2','-3','-4']);
@@ -253,22 +253,23 @@ async function test(page) {
   // 连续四抽的步长为 2、1、2、2，两种饮料分别从同一颗种子开始。
   const route = [['+2',1732793370],['+3',3568270623],['+5',3583061580],['+7',3116796551]];
   assert.deepEqual(await positions(),[['0',271505119],...route,...route]);
-  await click('[data-stab=timeline]');
+  assert.ok(await page.locator('#csTimelineSection .tl-svg').isVisible());
   await click('#csDrinkNone');
   const rowCount=async()=>page.locator('#csOut .tl-svg image').count();
-  assert.equal(await rowCount(),(await timeline()).length);
+  const iconsPerSeed=1+2*await page.locator('#csDrinks [data-sdrink]').count();
+  assert.equal(await rowCount(),(await timeline()).length*iconsPerSeed);
   await click('[data-sdrink=HumanMove_Up]');
   const forward = await timeline();
-  assert.equal(await rowCount(),forward.length*3); // 每格 1 个无饮料结果、1 张券和 1 个饮料结果
+  assert.equal(await rowCount(),forward.length*iconsPerSeed); // 时间线始终展示全部饮料
   await click('#csDrinkAll');
   for (const [pos,value] of route) assert.equal(forward[Number(pos)][1],value);
-  assert.match(await page.locator('#csOut [data-position="0"]').textContent(),/^0 · 当前种子/);
+  assert.match(await page.locator('#csTimelineSection [data-position="0"]').textContent(),/^0 · 当前种子/);
   await click('#csDirection [data-direction=reverse]');
   assert.deepEqual(await timeline(),[[-4,3764294230],[-3,1889345756],[-2,1147115903],[-1,1500805671],[0,271505119]]);
   await page.fill('#csStart','2');
   await page.press('#csStart','Tab');
   assert.deepEqual(await timeline(),[[-6,4866675],[-5,1216661585],[-4,3764294230],[-3,1889345756],[-2,1147115903]]);
-  await click('[data-stab=list]');
+  await click('#csDrinkNone');
   assert.deepEqual(await reverseSeeds(),[1147115903,1889345756,3764294230,1216661585,4866675]);
   assert.deepEqual((await positions()).map(p=>p[0]),['-2','-3','-4','-5','-6']);
   await page.fill('#csStart','0');
@@ -280,7 +281,7 @@ async function test(page) {
   assert.equal(parseInt(await page.inputValue('#csSeed'),16),1500805671);
   await click('#csDirection [data-direction=forward]');
   assert.equal(await page.locator('#csOut tbody tr').count(),5);
-  await click('[data-stab=timeline]');
+  assert.ok(await page.locator('#csTimelineSection .tl-svg').isVisible());
   assert.deepEqual((await timeline()).slice(0,2),[[0,1500805671],[1,271505119]]);
   await seed(1500805671);
   await nav('gearlib');
@@ -324,7 +325,7 @@ async function test(page) {
   await seed(18);
   assert.equal((await read()).seedHistory.at(-1).kind,'import');
   await nav('calc-seed');
-  await click('[data-stab=list]');
+  if(!await page.locator('[data-stab=list].on').count())await click('[data-stab=list]');
   await click('#csOut [data-saveseed]');
   await seed(4866675);
   assert.equal((await read()).seedHistory.at(-1).kind,'predict');
