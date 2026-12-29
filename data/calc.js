@@ -7,7 +7,7 @@
   var G = window.GAME_DATA;
   if (!G) { console.warn('GAME_DATA 未加载'); return; }
 
-  var VIEWS = ['calc-seed', 'calc-filter', 'calc-recover', 'calc-build', 'calc-object'];
+  var VIEWS = ['calc-seed', 'calc-filter', 'calc-build', 'calc-object'];
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   function esc(s) {
@@ -411,7 +411,7 @@
     } catch (e) {}
     return fallback;
   }
-  function saveBuilds() { localStorage.setItem(BUILD_KEY, JSON.stringify(builds)); }
+  function saveBuilds() { saveProgressValue(BUILD_KEY, JSON.stringify(builds)); }
   function curBuild() { return builds[buildTab === 'compare' ? 'a' : buildTab]; }
 
   const effects = {a:{lde:0,cooler:defaultCooler},b:{lde:0,cooler:defaultCooler}};
@@ -424,7 +424,7 @@
       effects[tag].lde=Math.max(0,Math.min(21,Math.floor(+saved[tag]?.lde||0)));
     }
   } catch {}
-  function saveEffects(){localStorage.setItem('splat3_build_effects',JSON.stringify(effects));}
+  function saveEffects(){saveProgressValue('splat3_build_effects',JSON.stringify(effects));}
   function effectiveAP(build) {
     const fx = effects[build === builds.a ? 'a' : 'b'];
     const points = A.boost(apMapOf(build),fx);
@@ -745,7 +745,7 @@
           '<div class="ba-right" id="cbOut"></div></div>');
     $('#cbStats').onclick=()=>BuildTrends.openStats($('#cbWeapon').dataset.value);
     bindWsel('cbWeapon', function (id) {
-      localStorage.setItem(WEAPON_KEY, id);
+      saveProgressValue(WEAPON_KEY, id);
       updateBuild();
     });
     $$('#cbTabs .tab').forEach(function (t) {
@@ -1117,12 +1117,13 @@
 
     if(r.training?.length){
       let slot=0;
-      return stepList.flatMap(st=>{
+      stepList=stepList.flatMap(st=>{
         if(['drink','no_drink','chunk'].includes(st.t))slot++;
         const pre=st.t==='drink'&&r.training.find(t=>t.x===slot&&(!t.d||t.d===st.d));
         return pre?[{t:'level',x:slot,d:pre.d||'',ok:0,ticketEdit:pre.ticketEdit},st]:[st];
       });
     }
+    DrinkPlan.ensureExpansion({steps:stepList,plan:{subs},freshStart:true},g);
     return stepList;
   }
 
@@ -1391,7 +1392,7 @@
         reverse: seedReverse,
         tab: seedTab || 'list'
       };
-      localStorage.setItem(SEED_UI_KEY, JSON.stringify(ui));
+      saveProgressValue(SEED_UI_KEY, JSON.stringify(ui));
     } catch (e) {}
   }
   function loadSeedUi() {
@@ -1412,7 +1413,7 @@
       const seed = db.gear[ui.gearKey].seed;
       ui.seed = seed == null ? '' : '0x' + seed.toString(16).toUpperCase();
       ui.start = '0';
-      localStorage.setItem(SEED_UI_KEY, JSON.stringify(ui));
+      saveProgressValue(SEED_UI_KEY, JSON.stringify(ui));
     }
     const selected = $('#csGear')?.value;
     if (restored && selected && keys.has(selected)) {
@@ -1510,7 +1511,7 @@
   }
 
   var seedTab = 'list';
-  const seedTabs = ['list','timeline','fastest','plan'];
+  const seedTabs = ['list','timeline','fastest','plan','recover'];
   var seedMode = 'predict';
   var seedReverse = false;
 
@@ -1541,6 +1542,17 @@
   function switchSeedTab(t, applyDefault) {
     seedTab = t;
     saveSeedUi();
+    const recovering=t==='recover';
+    const recovery=$('#csRecover');
+    for(const row of [$('#csRow1'),$('#csDrinks').closest('.frow'),$('#csOptions'),$('#csOut')]){
+      row.style.display=recovering?'none':'';
+    }
+    recovery.hidden=!recovering;
+    if(recovering&&seedMode==='predict'){
+      const gear=$('#csGear');
+      if(recovery.dataset.gearKey!==gear.value)recovery.replaceChildren();
+      SeedRecovery.mount(recovery,gearChoices(),gear.value);
+    }
     /* 起始槽位 / 技能槽数量只对「显示所有结果」和「时间线」有意义 */
     var sw = $('#csStartWrap'), sl = $('#csSlotsWrap');
     var hide = (t === 'plan' || t === 'fastest');
@@ -1552,6 +1564,7 @@
     if (goBtn) goBtn.style.display = hide ? 'none' : '';
     $$('#csTabs .tab').forEach(function (x) { x.classList.remove('on'); });
     $$('#csTabs .tab').forEach(function (x) { if (x.dataset.stab === t) x.classList.add('on'); });
+    if (recovering)return;
     if (applyDefault || t === 'fastest') {
       setSeedDrinks(t === 'list' ? [] : G.wheel.slice());
     }
@@ -1563,8 +1576,6 @@
     var p = $('#csPredict'), f = $('#csFilter');
     if (p) p.style.display = m === 'predict' ? '' : 'none';
     if (f) f.style.display = m === 'filter' ? '' : 'none';
-    $('#csRecover').hidden = m!=='recover';
-    if(m==='recover') SeedRecovery.mount($('#csRecover'),gearChoices(),$('#csGear').value);
   }
 
   function searchBestGear(db, target, drink, maxSteps) {
@@ -1595,6 +1606,22 @@
       || a.drinks - b.drinks || a.chunks - b.chunks;
   }
 
+  function routeCostTitle(r) {
+    if(r.mainOnly)return '';
+    const w=RouteWeights.values;
+    const replacedFirst=Number(r.steps[0]?.t==='draw' && !r.steps[0].drink && r.steps[1]?.t==='chunk_replace');
+    const parts=[
+      [lang('更新种子','Advance'),r.advance,w.advance],
+      [lang('抽取技能','Roll'),r.steps.filter(st=>st.t==='draw').length-replacedFirst,w.draw],
+      [lang('首槽替换前自然抽取','Natural roll before first-slot replacement'),replacedFirst,w.replaceDraw],
+      [lang('首次用券','First drink'),r.drinkKinds?1:0,w.first],
+      [lang('重复使用同种券','Repeat drink'),r.drinks-r.drinkKinds,w.repeat],
+      [lang('新增饮料种类','New drink type'),Math.max(0,r.drinkKinds-1),w.extra],
+      [lang('碎片（每 10 个）','Chunks (per 10)'),r.fragments/10,w.fragments]
+    ];
+    return parts.filter(([,n])=>n).map(([label,n,price])=>label+' '+n+' × '+price).join(' + ')+' = '+r.cost;
+  }
+
   /* 在允许的饮料券集合里逐槽搜索路线（每步可以换不同的券） */
   const DIFFERENT = '*'; // 无序搜索中的一类目标，结果和存档只使用真实技能 ID。
   // 路线以清洗后的空槽开始。碎片按当时保留的同技能数计费，替换不推进种子。
@@ -1605,6 +1632,7 @@
     // 整数千分值避免小数误差破坏同代价判定，祭典装备按 3 个碎片计。
     const weights=shared?.weights||RouteWeights.values;
     const drawCost=Math.round(weights.draw*1000), advanceCost=Math.round(weights.advance*1000);
+    const replaceDrawCost=Math.round((weights.replaceDraw ?? RouteWeights.defaults.replaceDraw)*1000);
     const chunkCost=Math.round(weights.fragments*100);
     const paid=new Set();
     const unit=shared?.fest ? 3 : 10;
@@ -1660,24 +1688,29 @@
         outcomes=opts.map(d=>nextRoll(s,brandId,d));
         cache.set(s,outcomes);
       }
-      const canReplace=(i===0 ? allowChunks : allowChunks==='all') && cost+(need-i)*drawCost+directCost<=limit;
+      const mayReplace=i===0 ? allowChunks : allowChunks==='all';
+      const future=cost+(need-i-1)*drawCost;
       for(let k=0;k<opts.length;k++) {
         const d=opts[k], r=outcomes[k], drawn=r.skill;
         const group=reference && drawn!==reference ? DIFFERENT : drawn;
         const hit=fixedOrder ? group===target[i] : remaining[group]>0;
-        if (!hit && !canReplace) continue;
+        if (!hit && !mayReplace) continue;
         const fresh=d&&!paid.has(d);
         const price=drawCost+(d?Math.round(1000*(fresh?(paid.size?weights.extra:weights.first):weights.repeat)):0);
-        if(cost+price+(need-i-1)*drawCost>limit)continue;
+        // 首槽自然抽取后立即替换只收一次专用抽取费，仍按抽取结果推进种子。
+        const replacePrice=i===0 && !d ? replaceDrawCost : price;
+        const canKeep=hit && future+price<=limit;
+        const canReplace=mayReplace && future+replacePrice+directCost<=limit;
+        if(!canKeep && !canReplace)continue;
         if(fresh)paid.add(d);
         steps.push({t:'draw',drink:d,skill:drawn});
-        if (hit) fill(group,drawn,r.seed,price,0,d);
+        if (canKeep) fill(group,drawn,r.seed,price,0,d);
         if (canReplace) for(const want of choices) {
           if (!remaining[want] || want===group) continue;
           const skill=concrete(want);
           const amount=unit*(1+installed.filter(x=>x===skill).length);
           steps.push({t:'chunk_replace',skill,replace:drawn});
-          fill(want,skill,r.seed,price+chunkCost*amount,amount,d);
+          fill(want,skill,r.seed,replacePrice+chunkCost*amount,amount,d);
           steps.pop();
         }
         steps.pop();
@@ -1790,7 +1823,7 @@
           '<span class="cs-fast-advance">'+r.advance+lang(' 次','')+'</span>'+
           '<span class="cs-fast-drinks">'+(drinks||'<span class="hint">'+lang('不喝','None')+'</span>')+'</span>'+
           '<span class="cs-fast-chunks">'+(r.fragments?skillIcon(id,20)+'×'+r.fragments:'<span class="hint">—</span>')+'</span>'+
-          '<b'+(tie?' class="cs-fast-best"':'')+'>'+cost+'</b></summary>'+
+          '<b title="'+esc(routeCostTitle(r))+'"'+(tie?' class="cs-fast-best"':'')+'>'+cost+'</b></summary>'+
           '<div class="cs-fast-body">'+steps(r)+'<div class="frow"><span class="hint">'+
           lang('饮料抽取 '+r.drinks+' 次 · 碎片 '+r.fragments,r.drinks+' drink rolls · '+r.fragments+' chunks')+'</span>'+
           (gear?'<button type="button" class="primary" data-fast-add="'+index+'">'+lang('编辑并加入待完成','Edit and add to pending')+'</button>':'')+
@@ -2403,7 +2436,7 @@
           GearTargets.badges({slot:r.gear.slot,name:r.gear.name}) + '</span>' +
           betterComboBadge(r,i) + '</div></td>' +
           '<td>' + comboHtml(r.gear.main, r.targetSubs) + '</td>' +
-          '<td class="num fl-cost">' + (r.mainOnly ? '—' : r.cost) + '</td>' +
+          '<td class="num fl-cost" title="'+esc(routeCostTitle(r))+'">' + (r.mainOnly ? '—' : r.cost) + '</td>' +
           '<td><span class="fl-brand">' +
             (r.gear.brand ? '<img src="' + assetUrl('brand', r.gear.brand + '.png') + '">' : '') +
             esc(brandDisplayName(r.gear.brand, (G.brands[r.gear.brand] || {}).name || '')) + '</span></td>' +
@@ -2475,13 +2508,14 @@
       '<div class="tab' + (seedTab === 'timeline' ? ' on' : '') + '" data-stab="timeline">时间线</div>' +
       '<div class="tab' + (seedTab === 'fastest' ? ' on' : '') + '" data-stab="fastest">'+lang('最快技能组合','Fastest ability combos')+'</div>' +
       '<div class="tab' + (seedTab === 'plan' ? ' on' : '') + '" data-stab="plan">获取特定技能</div>' +
+      '<div class="tab" data-stab="recover">'+lang('装备种子找回','Recover gear seed')+'</div>'+
       '<button type="button" class="ghost" id="csSeedHistory" aria-haspopup="dialog" aria-controls="seedHistory">'+
         lang('装备种子历史','Gear seed history')+'</button>' +
       '</div>' +
       '</div>' +
-      '<div id="csOut" class="calc-out"></div>' +
+      '<div id="csOut" class="calc-out"></div><div id="csRecover" hidden></div>' +
       '</div>' +
-      '<div id="csFilter" style="display:none"></div><div id="csRecover" hidden></div>';
+      '<div id="csFilter" style="display:none"></div>';
 
     renderFilter();
     $('#csSeedHistory').onclick = () => SEED_SYNC.openHistory($('#csGear').value);
@@ -2569,6 +2603,7 @@
     $$('#csTabs .tab').forEach(function (t) {
       t.addEventListener('click', function () {
         if (seedTab === t.dataset.stab) {
+          if(seedTab==='recover'){switchSeedTab('list');return;}
           seedTab = null;
           $('#csFastControls').hidden = true;
           $$('#csTabs .tab').forEach(function (x) { x.classList.remove('on'); });
@@ -2709,7 +2744,6 @@
   var RENDERERS = {
     'calc-seed': ()=>renderSeed('predict'),
     'calc-filter': ()=>renderSeed('filter'),
-    'calc-recover': ()=>renderSeed('recover'),
     'calc-build': renderBuild,
     'calc-object': renderObject
   };
@@ -2740,13 +2774,14 @@
       if (builds[slot].some(row=>row.some(Boolean)) &&
           !confirm(lang('替换配装 '+(slot==='a'?1:2)+' 的现有技能？','Replace the abilities of build '+(slot==='a'?1:2)+'?'))) return;
       buildTab=slot;
-      if(weaponId!=null)localStorage.setItem(WEAPON_KEY,weaponId);
+      if(weaponId!=null)saveProgressValue(WEAPON_KEY,weaponId);
       applyBuild(rows);
       $('.nav[data-view="calc-build"]').click();
       window.scrollTo(0,0);
     },
     addRoutes, routeSteps, subSlotBadge, applyBuild, gearImageFile:gearFileOf, compareRoutes, mainWeaponIcon, subWeaponIcon, specialWeaponIcon, weaponDisplayName, subDisplayName, specialDisplayName,
     searchRoute: searchRoute,
+    routeCostTitle,
     nextRoll: nextRoll,
     rollSequence: rollSequence,
     advance: advance,
@@ -2769,6 +2804,11 @@
   // 支持用 #calc-seed 这类 hash 直接打开对应页
   function activateFromHash() {
     var h = String(location.hash || '').replace('#', '');
+    if(h==='calc-recover'){
+      $('.nav[data-view="calc-seed"]').click();
+      switchSeedTab('recover');
+      return;
+    }
     if(h==='calc-seed' && new URLSearchParams(location.search).get('mode')==='filter')h='calc-filter';
     if (VIEWS.indexOf(h) < 0) return;
     $('.nav[data-view="'+h+'"]')?.click();

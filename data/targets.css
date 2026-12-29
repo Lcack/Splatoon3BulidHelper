@@ -84,9 +84,17 @@ button.gear-status:hover{background:var(--panel2);text-decoration:underline}
 .match-gear{margin-top:12px;border-top:1px solid var(--border);padding-top:10px;font-size:14px}
 .match-gear img{width:32px;height:32px}
 .match-gear span{margin-left:auto;color:var(--muted)}
-.match-step{padding:4px 0;font-size:13px}
+.match-step{padding:8px 12px;font-size:13px}
 .match-step .who{display:flex;align-items:center;gap:5px}
 .match-step .who img{width:20px}
+.match-slot{margin-left:4px;border:1px solid var(--border);background:var(--panel2);color:var(--text);border-radius:999px;padding:1px 7px;font-size:12px;white-space:nowrap}
+.match-count{margin-left:auto}
+@media(max-width:480px){
+  .match-step{padding-inline:10px;gap:4px;font-size:12px}
+  .match-step .who{gap:3px;font-size:12px}
+  .match-step .who img{width:18px;height:18px}
+  .match-slot{margin-left:2px;padding-inline:5px}
+}
 .target-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:10px 0}
 .target-col{min-width:0;border-radius:10px;background:var(--bg);padding:10px}
 .target-col h4{font-size:14px;margin:0 0 6px;color:var(--muted)}

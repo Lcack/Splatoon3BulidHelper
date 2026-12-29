@@ -102,7 +102,7 @@ await shot('same','#flPattern');await shot('quick','#csFilter',642,['#flPattern'
 await p.evaluate(()=>{const id='manual-example',h=SEEDKEY.murmur3(id,0);window.__SEEDKEY={h,key:btoa([...id].map(ch=>String.fromCharCode(ch.charCodeAt(0)^(h&255))).join(''))}});
 await click('[data-pattern="3"]');await shot('diff','#flPattern');
 await click('[data-pattern="3"]');await shot('any','#flPattern');
-await click('[data-smode=recover]');await p.fill('#rcSearch','五分割帽');await click('#rcGearList [role=option]');
+await click('[data-view=calc-seed]');await click('[data-stab=recover]');await p.fill('#rcSearch','五分割帽');await click('#rcGearList [role=option]');
 
 const rows=await p.evaluate(()=>{
  let seed=Number($('#rcSeed').value);for(let i=0;i<7;i++)seed=CALC.advance(seed);

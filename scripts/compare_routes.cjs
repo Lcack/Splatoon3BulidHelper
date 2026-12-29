@@ -21,7 +21,7 @@ function compare(){
   const full=GEARS.filter(g=>g.plan?.main&&g.plan.subs?.filter(s=>C.G.wheel.includes(s)).length===3);
   const targets=[...new Map(full.map(g=>[[g.slot,g.plan.main,...g.plan.subs.slice().sort()].join(),g])).values()];
   const totals=()=>({goals:0,advance:0,fragments:0,drinkRolls:0,mixed:0,changed:0,extraSlots:0,gear:new Set()});
-  const legacy={advance:1,draw:1,first:0,repeat:0,extra:0,fragments:5};
+  const legacy={advance:1,draw:1,first:0,repeat:0,extra:0,fragments:5,replaceDraw:1};
   const out={legacy:totals(),noChunks:totals(),weight5:totals(),weight7:totals(),weight8:totals(),changeMain:totals(),unlock:totals()};
   const assignments=Object.fromEntries(Object.keys(out).map(mode=>[mode,[]]));
   const savings=[],shortage=new Map();

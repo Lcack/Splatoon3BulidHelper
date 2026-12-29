@@ -7,7 +7,7 @@
     ...f,tags:f.tags.filter(id=>id!=='mode:turf')
   }));
   function save(list) {
-    try { localStorage.setItem(key,JSON.stringify(list)); return true; }
+    try { saveProgressValue(key,JSON.stringify(list)); return true; }
     catch { alert('保存失败，请检查本地存储空间。'); return false; }
   }
   // 保留模式标签的固定 ID，更换徽章不会改变原有收藏。

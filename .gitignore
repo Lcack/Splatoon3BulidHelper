@@ -1,5 +1,10 @@
 # 个人数据（不上传）
 personal/
+splat3-helper.json
+splat3-helper-backup*.json
+gear_seed_database*.json
+gear.json
+gear_20*.json
 screenshots/
 data/source/
 

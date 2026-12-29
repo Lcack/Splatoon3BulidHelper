@@ -3,6 +3,36 @@ const DrinkPlan = (() => {
   const slotKeys={头:'head',身:'clothes',脚:'shoes'};
   const tr=(cn,en)=>window.I18N?.lang==='en'?en:cn;
   const slotName=s=>tr(s,({头:'Head',身:'Body',脚:'Shoes'})[s]);
+  const lookup=(g,db)=>db.gear[slotKeys[g.slot]+':'+g.name];
+
+  // 扩槽只是一条普通提醒。保留手写步骤和已经完成的记录，不重复添加。
+  function ensureExpansion(g,item){
+    if(!Number.isInteger(item?.subSlots) || !g.steps?.length)return false;
+    const pending=s=>s.t==='other' && s.autoExpandTo && !s.ok;
+    const old=g.steps.findIndex(pending);
+    if(old<0 && item.subSlots>=3)return false;
+    const steps=old<0?g.steps:g.steps.filter(s=>!pending(s));
+    const {levels,expandTo}=planSkillSlots({...g,steps},item);
+    const hasReminder=steps.some(s=>s.t==='other' &&
+      (s.autoExpandTo>=expandTo || (!s.autoExpandTo && /扩充槽位|扩槽|开槽|扩孔|增加小技能槽/.test(s.text))));
+    const passed=steps.some(s=>s.ok && levels.get(s)>item.subSlots);
+    let at=-1;
+    if(expandTo && !hasReminder && !passed){
+      const last=steps.findIndex(s=>fillsSlot(s) && levels.get(s)===item.subSlots);
+      at=last>=0 ? last+1 : steps.findIndex(s=>levels.get(s)>item.subSlots);
+      // 自然抽取后紧跟碎片替换时，两步属于同一槽。
+      while(at>=0 && steps[at]?.t==='chunk_replace')at++;
+    }
+    if(at===old && (old<0 || g.steps[old].autoExpandTo===expandTo))return false;
+    if(at>=0)steps.splice(at,0,{t:'other',text:'扩充槽位至 '+expandTo+' 槽',autoExpandTo:expandTo,ok:0});
+    g.steps=steps;
+    return true;
+  }
+  function refreshExpansions(db){
+    let changed=false;
+    for(const g of GEARS)if(ensureExpansion(g,lookup(g,db)))changed=true;
+    return changed;
+  }
 
   // 抽取始终占最后一局。预练可以单独安排，不改变抽取的饮料和种子。
   function split(st,n){
@@ -12,15 +42,21 @@ const DrinkPlan = (() => {
   function summary(gears,ticket=null,db=GEAR_DATA.load()){
     const result={plain:0,drink:0,other:0,items:[],tickets:new Map()};
     for(const g of gears){
-      const counts=estimateBattles(g,db.gear[slotKeys[g.slot]+':'+g.name]);
+      const item=lookup(g,db);
+      const levels=new Map(),counts=estimateBattles(g,item,levels);
       const row={g,plain:0,drink:0,other:0,steps:[]};
+      const last=Math.min(3,Math.max(0,...levels.values()));
+      if(last>(item?.subSlots??3) && !g.steps.some(s=>s.ok && s.autoExpandTo>=last))row.expandTo=last;
       for(const [s,n] of counts){
         const d=s.t==='no_drink'?null:s.d;
         const k=!d?'plain':ticket&&d!==ticket?'other':'drink';
         row[k]+=n;
         result[k]+=n;
         if(d)result.tickets.set(d,(result.tickets.get(d)||0)+n);
-        row.steps.push({s,n,k});
+        const level=levels.get(s);
+        // 历史预练可能带有已过期的槽位号，仅修正明细显示，不改存档。
+        if(s.t==='level')row.steps.push({s:{...s,x:level},n,k});
+        else row.steps.push({s,n,k,level});
       }
       if(row.steps.length)result.items.push(row);
     }
@@ -35,7 +71,7 @@ const DrinkPlan = (() => {
     const db=GEAR_DATA.load();
     const totals={plain:0,plainFinish:0,drink:0,finish:0,options:[]};
     for(const g of gears){
-      const item=db.gear[slotKeys[g.slot]+':'+g.name];
+      const item=lookup(g,db);
       const levels=new Map(),counts=estimateBattles(g,item,levels);
       g.steps.forEach((st,index)=>{
         const n=counts.get(st);
@@ -62,7 +98,7 @@ const DrinkPlan = (() => {
         }
         const plain=training(''),drink=training(ticket);
         if(!plain&&!drink)return;
-        totals.options.push({g,index:pos,level,insert:!explicit,wasDrink:!explicit||!!level.d,plain,drink});
+        totals.options.push({g,index:pos,level,slot:levels.get(st),insert:!explicit,wasDrink:!explicit||!!level.d,plain,drink});
       });
     }
     return totals;
@@ -155,7 +191,7 @@ const DrinkPlan = (() => {
         <label>${tr('剩余局数','Matches left')}<input id="ticketBudget" type="number" min="1" max="20" step="1" value="20" required></label>
       </div>
       <div id="ticketCompare" aria-live="polite"></div>
-      <div class="hint">${tr('勾选用本券预练，取消勾选则不喝饮料。应用时拆出预练步骤，升级取技能的饮料不变。','Check to train with this ticket. Uncheck for plain training. The final roll stays unchanged.')}</div>
+      <div class="hint">${tr('开关只管预练。打开喝这款饮料，关闭不喝。最后一局仍按原计划喝饮料取技能。','Switch on to train with this drink, off to train without it. The final roll stays unchanged.')}</div>
       <div class="ticket-list"></div>
       <div class="ticket-footer"><span id="ticketNote" class="hint" role="status"></span>
         <button id="ticketApply" class="primary">${tr('应用调整','Apply changes')}</button></div>`;
@@ -208,10 +244,12 @@ const DrinkPlan = (() => {
       }
       const selected=new Set(recommend(totals,limit.valueAsNumber));
       list.innerHTML=choices.map((o,i)=>
-        '<label><input type="checkbox" '+(selected.has(o)?'checked ':'')+'data-option="'+i+'">'+gearImg(o.g)+
+        '<label class="ticket-option"><span class="sw"><input type="checkbox" role="switch" aria-label="'+esc(o.g.name+' · 第 '+o.slot+' 槽用券预练')+'" '+
+        (selected.has(o)?'checked ':'')+'data-option="'+i+'"><span class="sl"></span></span>'+gearImg(o.g)+
         '<span>'+esc(tr(o.g.name,window.I18N?.nGear(o.g.name)||o.g.name))+
-        tr(' · 第 '+o.level.x+' 槽'+(o.insert?' · 新增预练':''),' · Slot '+o.level.x)+'</span>'+
-        '<span class="hint">'+skillImg(ticket)+tr(' '+o.drink+' 局 / 不喝 '+o.plain+' 局',' '+o.drink+' / plain '+o.plain)+'</span></label>').join('');
+        tr(' · 第 '+o.slot+' 槽'+(o.insert?' · 新增预练':''),' · Slot '+o.slot)+'</span>'+
+        '<span class="ticket-modes"><span class="ticket-with">'+skillImg(ticket)+esc(drinkLabel(ticket))+' '+o.drink+tr(' 局',' matches')+
+        '</span><span aria-hidden="true">/</span><span class="ticket-without">'+tr('不喝 '+o.plain+' 局','Plain '+o.plain+' matches')+'</span></span></label>').join('');
       compare();
     }
     limit.oninput=preview;
@@ -245,5 +283,5 @@ const DrinkPlan = (() => {
       el.append(btn);
     }
   }
-  return {toolbar,split,summary,line,analyze,recommend};
+  return {toolbar,split,summary,line,analyze,recommend,ensureExpansion,refreshExpansions};
 })();

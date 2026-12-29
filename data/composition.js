@@ -230,7 +230,7 @@
     variants[i].clear();
     excluded.clear();
     state.editing=id==null?i:slots.findIndex(v=>v==null);
-    localStorage.setItem(key,JSON.stringify(slots));
+    saveProgressValue(key,JSON.stringify(slots));
     render();
     if(id!=null&&$('#compGrid'))$('#compGrid').scrollTop=scroll;
   }

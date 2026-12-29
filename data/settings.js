@@ -80,6 +80,7 @@
       obscure();
       var res = D.merge(D.load(), parsed);
       D.save(res.db);
+      if(DrinkPlan.refreshExpansions(res.db))saveStore();
       msg.className = 'hint';
       msg.style.color = '';
       msg.textContent = '导入成功：新增 ' + res.added + ' 件，更新 ' + res.updated + ' 件';
@@ -173,7 +174,7 @@
       var v = parseInt(inp.value, 10);
       if (!isFinite(v) || v < 100) { v = 1000; }
       inp.value = v;
-      try { localStorage.setItem('splat3_exp_per_match', v); } catch (e) {}
+      try { saveProgressValue('splat3_exp_per_match', v); } catch (e) {}
       if (typeof renderTodo === 'function') renderTodo();
     });
   })();
@@ -230,7 +231,7 @@
   // 优先使用导入或手动设置的玩家资料，避免重启覆盖找回功能所需的起点。
   try {
     var bootKey = JSON.parse(localStorage.getItem('splat3_seedkey') || 'null') || window.__SEEDKEY;
-    if (bootKey && window.SEEDKEY) {
+    if (bootKey && window.SEEDKEY && !localStorage.getItem('gbh.cloud.loaded')) {
       fillSeedsFromKey(bootKey.key, bootKey.h,
         (window.I18N && I18N.lang !== 'zh') ? 'Auto-filled from local SeedKey' : '已从本机 SeedKey 自动填充', true);
     }

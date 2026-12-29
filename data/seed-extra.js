@@ -307,7 +307,7 @@
           var body = lines.map(function (t) { return '<div class="calc-note">' + t + '</div>'; }).join('');
           return '<div class="route">' +
             '<div class="calc-note" style="margin-bottom:6px"><b>路线 ' + (i + 1) + '</b>' +
-            ' <span class="hint">' + (window.I18N && I18N.lang !== 'zh'
+            ' <span class="hint" title="' + esc(C.routeCostTitle(r)) + '">' + (window.I18N && I18N.lang !== 'zh'
               ? ('cost ' + r.cost + ' · ' + r.fragments + ' chunks')
               : ('代价 ' + r.cost + ' · 碎片 ' + r.fragments)) + '</span>' +
             (r.chunks ? ' <span class="calc-rate">碎片</span>' : '') + '</div>' +

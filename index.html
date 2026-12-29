@@ -272,7 +272,14 @@ details.todocol[open] summary:before{content:'▾ '}
 #ticketDialog .ticket-total{background:var(--panel2);font-weight:600}
 #ticketDialog .ticket-list{max-height:32dvh;overflow:auto;margin:8px 0}
 #ticketDialog .ticket-list label{padding:8px 4px;cursor:pointer;border-bottom:1px solid var(--border);flex-wrap:wrap}
-#ticketDialog .ticket-list .hint{margin-left:auto}
+#ticketDialog .ticket-modes{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--muted);white-space:nowrap}
+#ticketDialog .ticket-modes>span:not([aria-hidden]){display:inline-flex;align-items:center;gap:4px;padding:4px 7px;border-radius:7px}
+#ticketDialog .ticket-option:has(input:checked) .ticket-with,
+#ticketDialog .ticket-option:has(input:not(:checked)) .ticket-without{background:color-mix(in srgb,var(--accent) 22%,var(--panel));color:var(--text);box-shadow:inset 0 0 0 1px var(--accent);font-weight:800}
+#ticketDialog .ticket-option:has(input:not(:checked)) .ticket-with img{opacity:.6}
+#ticketDialog .ticket-option .sw{margin:4px 5px 4px 0}
+#ticketDialog .ticket-option .sw input{width:100%;height:100%;margin:0;inset:0;z-index:1;cursor:pointer}
+#ticketDialog .ticket-option .sw input:focus-visible+.sl{outline:2px solid var(--text)}
 #ticketDialog .ticket-list .face{width:30px;height:30px;object-fit:contain}
 #ticketIcon img{width:30px;height:30px;vertical-align:middle}
 #ticketDialog .ticket-list .sk{width:20px;height:20px;vertical-align:middle}
@@ -869,11 +876,36 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
 .comp-meter{height:6px;gap:1px;margin-top:7px}
 @media(max-width:1100px){.comp-slots,#compOptions{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.ba,.comp-result,.comp-slots,#compOptions{grid-template-columns:1fr}.comp-result{gap:4px}.reach{grid-template-columns:28px 94px 1fr 78px}}
+#cloudRepo{width:min(245px,100%)}
+#cloudRepo,#cloudToken{min-height:38px;font-size:16px}
+#cloudSync .sk-field{min-width:0}
+#cloudSync .token-row{gap:8px;flex:1 1 300px;max-width:420px;flex-wrap:nowrap}
+#cloudSync .token-tools{margin-left:auto;flex-wrap:nowrap}
+#cloudSync .sw input{width:100%;height:100%;margin:0;inset:0;z-index:1;cursor:pointer}
+#cloudMinutes{width:72px}
+#cloudSync .auto-settings{border-top:1px solid var(--border);padding-top:10px}
+#cloudSync .auto-settings .switchline{margin-left:0}
+#cloudAlert{position:fixed;bottom:18px;right:22px;max-width:80vw;z-index:55;background:var(--panel);border-color:var(--accent);box-shadow:0 4px 20px #0004}
+#cloudEye{padding:6px;display:inline-grid;place-items:center}
+#cloudEye[aria-pressed=true] .eye-slash{display:none}
+#cloudTokenNote:empty{display:none}
+#cloudSync #cloudSummary:empty{display:none}
+#cloudSync .frow{min-width:0}
+#cloudSync a{color:var(--accent)}
+#cloudToken:focus{border-color:var(--accent)}
+#cloudSync summary{cursor:pointer;color:var(--muted);font-size:13px}
+#cloudSync details p,#cloudDialog p{line-height:1.65;margin:8px 0;font-size:14px}
+#cloudDialog{width:min(620px,92vw);padding:18px;max-height:84vh;overflow:auto}
+#cloudDialog .frow{padding:14px 0 0;justify-content:flex-end}
+#cloudBody button{display:block;width:100%;text-align:left;margin:6px 0}
+#cloudSync [hidden]{display:none}
+#cloudStatus{font-size:14px;overflow-wrap:anywhere}
+#cloudStatus[data-error="true"]{color:#e06767}
 </style>
 <link rel="stylesheet" href="data/workshop.css?v=4">
 <link rel="stylesheet" href="data/build-trends.css?v=3">
 <link rel="stylesheet" href="data/responsive.css?v=1">
-<link rel="stylesheet" href="data/targets.css?v=2">
+<link rel="stylesheet" href="data/targets.css?v=3">
 </head>
 <body>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -909,7 +941,6 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
     <div class="subnav open" id="subnav-seeds">
       <div class="nav sub" data-view="calc-seed" data-smode="predict">装备种子预测</div>
       <div class="nav sub" data-view="calc-filter" data-smode="filter">最优装备筛选</div>
-      <div class="nav sub" data-view="calc-recover" data-smode="recover">装备种子找回</div>
       <div class="nav sub" data-view="targets">待做技能组合</div>
     </div>
     <div class="nav" data-view="library">待完成装备</div>
@@ -1058,6 +1089,50 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
         </div>
       </div>
       <div class="block">
+        <h3>GitHub 私有仓库同步</h3>
+        <div class="bar col" id="cloudSync">
+          <div class="frow">
+            <label for="cloudRepo">仓库</label>
+            <input type="text" id="cloudRepo" placeholder="用户名/仓库名" autocapitalize="none" spellcheck="false" autocomplete="off">
+            <div class="frow token-row">
+              <label for="cloudToken">Token</label>
+              <span class="sk-field"><input type="password" id="cloudToken" placeholder="粘贴 Fine-grained Token" autocomplete="off" autocapitalize="none" spellcheck="false"></span>
+              <button class="ghost" type="button" id="cloudEye" aria-label="显示 Token" title="显示 Token" aria-pressed="false"></button>
+            </div>
+          </div>
+          <div class="frow">
+            <button id="cloudSyncNow" class="primary">一键同步</button>
+            <button id="cloudCheck">检查版本</button>
+            <button id="cloudHistory">历史版本</button>
+            <button id="cloudUndo" hidden>恢复上次本机存档</button>
+            <div class="frow token-tools">
+              <label class="switchline"><span class="sw"><input type="checkbox" role="switch" id="cloudRemember" autocomplete="off"><span class="sl"></span></span>记住 Token</label>
+              <button id="cloudForget" class="ghost" hidden>清除令牌</button>
+            </div>
+          </div>
+          <div class="hint" id="cloudTokenNote" role="status"></div>
+          <div class="frow auto-settings">
+            <label class="switchline"><span class="sw"><input type="checkbox" role="switch" id="cloudAuto" checked><span class="sl"></span></span>自动同步</label>
+            <label for="cloudMinutes">每</label><input id="cloudMinutes" aria-label="自动同步间隔（分钟）" type="number" min="1" max="60" step="1" value="1" required><span>分钟检查</span>
+            <span class="hint" id="cloudAutoNote"></span>
+          </div>
+          <div id="cloudStatus" role="status" aria-live="polite"></div>
+          <div class="hint" id="cloudSummary"></div>
+          <details><summary>同步范围与首次使用</summary>
+            <p>先在进度最新的设备手动同步一次。其他设备首次连接时选择「使用云端存档」。自动同步会合并连续操作，在空闲时载入云端更新并刷新页面。关闭页面前可点「一键同步」确认。</p>
+            <p>同步装备库、玩家 ID、种子和历史、制作进度、配装、收藏、待做组合、备忘录、经验与权重等。文件以明文存入私有仓库的 splat3-helper.json。Token、SeedKey、主题和语言留在本机。</p>
+            <p>在 GitHub <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">创建 Fine-grained Token</a>，选择 Only select repositories，仅勾选这个私有仓库。将 Contents 设为 Read and write。</p>
+            <p>只在自己的设备上开启「记住 Token」。令牌只保存在当前浏览器，不随备份导出或跨设备同步。同一网站的脚本仍可能读取令牌。关闭开关会删除保存的副本，点「清除令牌」也会清空当前页面。</p>
+            <p>恢复历史只替换本机，再次同步才会发布。每次替换前保留最近一份本机副本。已打开的其他标签页请刷新后再编辑。</p>
+          </details>
+        </div>
+        <dialog class="ink-dialog" id="cloudDialog" aria-labelledby="cloudTitle">
+          <div class="gl-heading"><strong id="cloudTitle"></strong><button id="cloudCancel" class="ghost">关闭</button></div>
+          <div id="cloudBody"></div>
+          <div class="frow" id="cloudActions"></div>
+        </dialog>
+      </div>
+      <div class="block">
         <h3>对局经验</h3>
         <div class="bar">
           <label for="expPerMatch">不喝饮料时，每局基础装备经验</label>
@@ -1068,7 +1143,7 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
       <div class="block">
         <div class="gl-heading"><h3>制作路线权重</h3><button id="resetWeights" class="ghost">恢复默认</button></div>
         <div id="routeWeights"></div>
-        <div class="hint">代价越低越优。同一件装备首次用券、重复用同一种券和新增另一种券分别计分。每次升级取技能另计抽取代价。</div>
+        <div class="hint">代价越低越优。饮料券和碎片另计。首槽不喝饮料抽取后立即用碎片替换时，该次抽取只计「首槽替换前自然抽取」。</div>
       </div>
       <div class="block">
         <h3>主题 / Theme</h3>
@@ -1113,7 +1188,6 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
     </section>
 
     <section class="view" id="view-calc-filter"><h2>最优装备筛选</h2></section>
-    <section class="view" id="view-calc-recover"><h2>装备种子找回</h2></section>
     <section class="view" id="view-targets"></section>
     <section class="view" id="view-calc-build">
       <h2>配装分析</h2>
@@ -1196,6 +1270,7 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
 </footer>
 
 <div id="seedNotice" role="status"></div>
+<button type="button" id="cloudAlert" hidden></button>
 <dialog id="seedHistory" aria-labelledby="seedLogTitle">
   <div class="gl-dialog-body">
     <div class="gl-heading">
@@ -1220,7 +1295,7 @@ html:not([data-theme="light"]) .comp-icons img{filter:url(#weaponOutline)}
     <div class="hint">回到变更前会一并还原这件装备后续的种子变更。所有记录随全站备份导出。</div>
   </div>
 </dialog>
-<script src="data/drink-plan.js?v=3"></script>
+<script src="data/drink-plan.js?v=6"></script>
 <script src="data/game_data.js?v=5"></script>
 <script src="personal/data.js" onerror="window.__noPersonalData=1"></script>
 <script>
@@ -1401,6 +1476,10 @@ function renderRichText(text){
 function T(zh) { return (window.I18N && I18N.lang !== 'zh') ? I18N.t(zh) : zh; }
 function progressBody(g,i){
   const s=g.steps[i];
+  if(s.t==='level'){
+    const slot=planSkillSlots(g).levels.get(s);
+    if(slot!==s.x)return stepBody({...s,x:slot});
+  }
   if(s.t!=='seed'||!(s.x>1))return stepBody(s);
   const n=s.ok?s.x:s.seedProgress||0;
   const button=(delta,disabled)=>'<button type="button" data-seed-delta="'+delta+'" data-gear-key="'+esc(g._k)+
@@ -1412,7 +1491,7 @@ function stepBody(s){
   switch(s.t){
     case 'seed': return `${T('更新')} <b>${s.x||0}</b> ${T('次种子')}`;
     case 'level': return `${s.d ? skillImg(s.d) + '<span> ' + T('饮料') + ' </span>' : ''}<span>${T('练至即将升到')}</span> <b>${s.x||1}</b> <span>${T('级')}</span>`;
-    case 'drink': return `${skillImg(s.d)}<span> ${T('饮料 →')}</span>${skillImg(s.g)}`;
+    case 'drink': return `<span>${T('喝')}</span>${skillImg(s.d)}<span> ${T('饮料 →')}</span>${skillImg(s.g)}`;
     case 'chunk': return `${skillImg(s.g)}<span> ${T('碎片 →')}</span>${skillImg(s.g)}`;
     case 'chunk_replace': return `${skillImg(s.g)}<span> ${T('替换 →')}</span>${skillImg(s.r)}`;
     case 'no_drink': return `<span>${T('不喝饮料 →')}</span>${skillImg(s.g)}`;
@@ -1698,17 +1777,19 @@ function todoLayoutBlock(title, items, renderItem){
 }
 const RouteWeights=(()=>{
   const key='splat3_route_weights_v1';
-  const defaults={advance:1,draw:1,first:2,repeat:0.25,extra:4,fragments:7};
-  const labels={advance:'更新种子一次',draw:'抽取技能一次',first:'首次使用饮料券',repeat:'重复使用同种券',extra:'每新增一种券',fragments:'每消耗 10 个碎片'};
+  const defaults={advance:1,draw:1,first:2,repeat:1.5,extra:4,fragments:7,replaceDraw:0.25};
+  const labels={advance:'更新种子一次',draw:'抽取技能一次',first:'首次使用饮料券',repeat:'重复使用同种券',extra:'每新增一种券',fragments:'每消耗 10 个碎片',replaceDraw:'首槽替换前自然抽取'};
   const values={...defaults};
   try{
     const stored=JSON.parse(localStorage.getItem(key));
-    for(const k in values)if(Number.isFinite(stored?.[k])&&stored[k]>=0&&stored[k]<=1000)values[k]=+stored[k].toFixed(2);
+    // 旧版点过恢复默认也会写入全部权重。仅整套旧默认值随版本更新。
+    const oldDefaults=stored&&!stored.version&&['advance','draw','first','repeat','extra','fragments'].every(k=>stored[k]===(k==='repeat'?0.25:defaults[k]));
+    if(!oldDefaults)for(const k in values)if(Number.isFinite(stored?.[k])&&stored[k]>=0&&stored[k]<=1000)values[k]=+stored[k].toFixed(2);
   }catch{}
   const box=$('#routeWeights');
   box.innerHTML=Object.keys(labels).map(k=>'<label>'+labels[k]+'<input data-weight="'+k+'" type="number" required min="0" max="1000" step="0.01" value="'+values[k]+'"></label>').join('');
   function save(next){
-    try{localStorage.setItem(key,JSON.stringify(next));Object.assign(values,next);}
+    try{saveProgressValue(key,JSON.stringify({...next,version:2}));Object.assign(values,next);}
     catch{alert('无法保存路线权重，请检查存储空间。');}
     for(const input of box.querySelectorAll('input'))input.value=values[input.dataset.weight];
   }
@@ -1725,38 +1806,72 @@ function expPerMatch(){
   try { v = parseInt(localStorage.getItem('splat3_exp_per_match') || '1000', 10); } catch (e) {}
   return (isFinite(v) && v >= 100) ? v : 1000;
 }
-// 按制作顺序估算，然后按饮料分组。练级只统计触发升级前的准备局。
-function estimateBattles(g,item,levels) {
-  const counts=new Map();
+const fillsSlot=s=>['drink','no_drink','chunk'].includes(s.t);
+function planSkillSlots(g,item,levels=new Map()) {
   const steps=g.steps || [];
-  const fillsSlot=s=>['drink','no_drink','chunk'].includes(s.t);
   const draws=steps.filter(fillsSlot);
-  const current=(item?.subs||[]).filter(Boolean).length;
+  const known=id=>id && id!=='Unknown';
+  const current=(item?.subs||[]).filter(known).length;
+  const planned=(g.plan?.subs||g.subs||[]).filter(known).length;
   const completed=draws.filter(s=>s.ok).length;
-  // 自动规划默认空槽。已勾选的槽与新快照相符时，可继续使用该槽后的经验。
-  const fresh=g.freshStart || (draws.length<=3 && draws.length-completed+current>3);
-  let filled=fresh ? 0 : Math.max(0,current-completed);
   const preAdvance=steps.some(s=>s.t==='seed' && s.x>0 && !s.ok);
-  const imported=!preAdvance && (!fresh || current===completed) ? item?.exp || 0 : 0;
+  // 一次确定连续制作的起点。已勾选的获取仍占原槽，替换不新增槽。
+  // 完整两槽计划只能从第 1 槽开始。手动省略的开头用预练等级或已有槽位推断。
+  const lastAction=steps.findLast(s=>fillsSlot(s)||s.t==='level');
+  const span=draws.length+Number(lastAction?.t==='level');
+  const maxStart=Math.max(0,(planned||3)-span);
+  let filled=0;
+  if(!g.freshStart){
+    if(planned)filled=Math.min(maxStart,current);
+    else if(!preAdvance && current-completed<=maxStart)filled=Math.max(0,current-completed);
+  }
+  let before=0;
+  for(const st of steps){
+    if(fillsSlot(st))before++;
+    const target=st.t==='level'?Number(st.x):
+      st.t==='other'?Number(st.text?.match(/即将升到\s*([123])\s*级/)?.[1]):0;
+    const start=target-1-before;
+    if(Number.isInteger(start) && start>=0 && start<=maxStart && target<=3){
+      filled=start;
+      break;
+    }
+  }
+  let next=filled+1;
+  for(const st of steps){
+    if(st.t==='level')levels.set(st,next);
+    if(fillsSlot(st))levels.set(st,next++);
+  }
+  const needed=Math.min(3,Math.max(planned,filled+span));
+  const expandTo=needed>(item?.subSlots??3)?needed:0;
+  return {levels,filled,current,completed,preAdvance,expandTo};
+}
+// 按制作顺序估算，然后按饮料分组。练级只统计触发升级前的准备局。
+function estimateBattles(g,item,levels=new Map()) {
+  const counts=new Map();
+  const steps=g.steps||[];
+  const layout=planSkillSlots(g,item,levels);
+  const {current,filled,completed,preAdvance,expandTo}=layout;
+  // 扩槽后按目标槽的经验估算，不能把当前满槽的 28000 经验用在新槽上。
+  const gear=expandTo?{...item,subSlots:expandTo}:item||g;
+  const stamp=item?.expAt??item?.lastImport??0;
+  const snapshot=stamp<1e12 ? stamp*1000 : stamp;
+  const stale=steps.some(st=>st.ok && st.completedAt>snapshot &&
+    (fillsSlot(st) || (st.t==='seed' && st.x>0)));
+  const imported=!preAdvance && !stale && current===filled+completed &&
+    !(expandTo && current>=item.subSlots) ? item?.exp || 0 : 0;
   const mult=[1,1,1,1.03,1.06,1.1][item?.rarity] || 1;
   const base=expPerMatch();
   const xp=st=>Math.max(1,Math.floor(base*mult*(st.d && st.t!=='no_drink'?1.5:1)));
-  const need=()=>GEAR_DATA.threshold(item||g,filled);
+  const need=st=>GEAR_DATA.threshold(gear,levels.get(st)-1);
   let exp=filled===current ? imported : 0;
   for(const st of steps){
     if(st.t==='level'){
-      if(st.x && st.x!==filled+1){
-        filled=st.x-1;
-        exp=filled===current ? imported : 0;
-      }
-      const n=Math.max(0,Math.ceil((need()-exp)/xp(st))-1);
+      const n=Math.max(0,Math.ceil((need(st)-exp)/xp(st))-1);
       if(!st.ok && n)counts.set(st,n);
       exp+=n*xp(st);
     }else if(fillsSlot(st)){
-      levels?.set(st,filled+1);
-      if(!st.ok && st.t!=='chunk')counts.set(st,Math.max(1,Math.ceil((need()-exp)/xp(st))));
-      filled++;
-      exp=st.ok && filled===current ? imported : 0;
+      if(!st.ok && st.t!=='chunk')counts.set(st,Math.max(1,Math.ceil((need(st)-exp)/xp(st))));
+      exp=st.ok && levels.get(st)===current ? imported : 0;
     }
   }
   return counts;
@@ -1824,12 +1939,15 @@ function showStatsDetail(slot, data, drink, gears){
   overlay.className = 'rawmodal';
   overlay.id = 'statsDetail';
   const rows=data.items.map(it=>'<div class="match-gear">'+gearImg(it.g)+'<b>'+esc(I18N.nGear(it.g.name))+'</b>'+
-    '<span>'+DrinkPlan.line(it,drink)+'</span></div>'+it.steps.map(({s,n})=>{
+    (it.expandTo?'<small>'+(_en?'Unlock '+it.expandTo+' slots first':'需先扩至 '+it.expandTo+' 槽')+'</small>':'')+
+    '<span>'+DrinkPlan.line(it,drink)+'</span></div>'+it.steps.map(({s,n,level})=>{
       const {prep,finish}=DrinkPlan.split(s,n);
       const parts=[];
       if(prep)parts.push((_en?'Training ':'预练 ')+prep);
       if(finish)parts.push((_en?'Roll ':'升级 ')+finish);
-      return '<div class="row match-step"><div class="who">'+stepBody(s)+'</div><span>'+parts.join(' + ')+' · '+n+' '+T('局')+'</span></div>';
+      const badge=finish && level>=1 && level<=3 ?
+        '<span class="match-slot">'+(_en?'Slot '+level:'第 '+level+' 槽')+'</span>':'';
+      return '<div class="row match-step"><div class="who">'+stepBody(s)+badge+'</div><span class="match-count">'+parts.join(' + ')+' = '+n+' '+T('局')+'</span></div>';
     }).join('')).join('')||'<div class="emptyhint">没有需要计数的操作</div>';
   overlay.innerHTML='<div class="rawbox" style="width:min(640px,94vw)"><div class="rawhead"><b>'+
     (_en?({'头':'Head','身':'Body','脚':'Shoes'}[slot]+' details'):(slot+' 部位明细'))+'</b><span>'+DrinkPlan.line(data,drink)+'</span>'+
@@ -2174,7 +2292,7 @@ function renderMemo(){
 memoEditor.addEventListener('input', () => {
   renderMemo();
   try {
-    localStorage.setItem(PLAN_KEY, memoEditor.value);
+    saveProgressValue(PLAN_KEY, memoEditor.value);
     $('#memoStatus').textContent = T('已自动保存');
   } catch(e){
     $('#memoStatus').textContent = T('保存失败，请复制备份');
@@ -2705,6 +2823,7 @@ const STORE_KEY = 'splat3_gear_store_v1';
 const DATA_VER = '2026-12-02-b';
 
 function rekey(){
+  const db=window.GEAR_DATA?.load();
   GEARS.forEach((g,i) => {
     g._k = (g.id || 'n') + '#' + i;
     if(!g.plan) g.plan = {main:'', subs:[]};
@@ -2713,15 +2832,23 @@ function rekey(){
     g.drink = drinkGroup(g.steps);
     if(g.target == null) g.target = '';
   });
+  if(db)DrinkPlan.refreshExpansions(db);
   DONE.forEach((d,i) => {
     d._k = (d.id || 'n') + 'd#' + i;
     if(!d.plan) d.plan = {main:d.main||'', subs:d.subs||[]};
     if(d.target == null) d.target = '';
   });
 }
+// 同一页写入不会触发 storage 事件。只通知已经成功落盘的存档字段。
+function saveProgressValue(key,value){
+  if(localStorage.getItem(key)===value)return;
+  if(value===null)localStorage.removeItem(key);
+  else localStorage.setItem(key,value);
+  window.dispatchEvent(new CustomEvent('gbh-progress',{detail:key}));
+}
 function saveStore(){
   try{
-    localStorage.setItem(STORE_KEY, JSON.stringify({
+    saveProgressValue(STORE_KEY, JSON.stringify({
       v:1, ver:DATA_VER, savedAt:new Date().toISOString(), gears:GEARS, dones:DONE
     }));
     return true;
@@ -2791,14 +2918,20 @@ function restoreBackup(d){
       gears:d.gears,dones:d.dones}));
   }
   if(!confirm(historyNote+'将覆盖本机现有的 '+pending.size+' 项数据（装备库、待做清单、SeedKey、设置等），继续？')) return false;
+  if(localStorage.getItem('gbh.cloud.base'))pending.set('gbh.cloud.hold','已导入本机备份');
+  writeStorageChanges(pending);
+  return true;
+}
+function writeStorageChanges(pending){
   const changes = Array.from(pending,([key,value])=>({key,value,old:localStorage.getItem(key)}));
-  const growth = c=>c.value.length-(c.old?.length || 0);
+  const growth = c=>(c.value?.length||0)-(c.old?.length || 0);
   // 先写缩小的项。空间不足时按相反顺序恢复，不留下进度与种子不匹配的部分存档。
   changes.sort((a,b)=>growth(a)-growth(b));
   const written = [];
   try {
     for(const c of changes){
-      localStorage.setItem(c.key,c.value);
+      if(c.value===null)localStorage.removeItem(c.key);
+      else localStorage.setItem(c.key,c.value);
       written.push(c);
     }
   } catch(err){
@@ -2881,26 +3014,31 @@ if(location.hash === '#add') setTimeout(openPicker, 150);
 <script src="personal/baked-gear.js" onerror="window.__noBakedGear=1"></script>
 <script src="personal/baked-seed-db.js" onerror="window.__noBakedSeed=1"></script>
 <script src="personal/gear-exp.js" onerror="window.__noLocalExp=1"></script>
-<script src="data/gear-data.js?v=7"></script>
-<script>try{window.GEAR_DATA&&GEAR_DATA.ensureBaked();}catch(e){}</script>
+<script src="data/gear-data.js?v=8"></script>
+<script>
+try{if(!localStorage.getItem('gbh.cloud.loaded'))window.GEAR_DATA&&GEAR_DATA.ensureBaked();}catch(e){}
+if(window.GEAR_DATA && DrinkPlan.refreshExpansions(GEAR_DATA.load())){saveStore();render();}
+</script>
 <script src="personal/seedkey.js" onerror="window.__noSeedKey=1"></script>
 <script src="data/seedkey.js"></script>
 <script src="data/skill-picker.js?v=1"></script>
-<script src="data/summary-custom.js?v=1"></script>
+<script src="data/summary-custom.js?v=2"></script>
 <script src="data/summary.js?v=1"></script>
-<script src="data/calc.js?v=42"></script>
+<script src="data/calc.js?v=47"></script>
 <script src="data/sendou-builds.js?v=20261222-all"></script>
 <script src="data/build-trends.js?v=6"></script>
-<script src="data/seed-sync.js?v=9"></script>
-<script src="data/composition.js?v=4"></script>
-<script src="data/settings.js?v=8"></script>
+<script src="data/seed-sync.js?v=10"></script>
+<script src="data/composition.js?v=5"></script>
+<script src="data/settings.js?v=11"></script>
+<script src="personal/cloud.js" onerror="window.__noCloudConfig=1"></script>
+<script src="data/cloud-sync.js?v=3"></script>
 <script src="data/collection.js?v=1"></script>
 <script src="data/gearlib.js?v=10"></script>
-<script src="data/seed-extra.js?v=16"></script>
-<script src="data/recovery.js?v=2"></script>
-<script src="data/targets.js?v=2"></script>
+<script src="data/seed-extra.js?v=17"></script>
+<script src="data/recovery.js?v=3"></script>
+<script src="data/targets.js?v=4"></script>
 <script src="data/auto-build.js?v=5"></script>
-<script src="data/favorites.js?v=3"></script>
+<script src="data/favorites.js?v=4"></script>
 <script src="data/i18n.js?v=15"></script>
 <script>
 (function(){

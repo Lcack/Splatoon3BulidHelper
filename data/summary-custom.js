@@ -14,7 +14,7 @@
     } catch (e) { return { override: {}, custom: {} }; }
   }
   function save(d) {
-    try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {}
+    try { saveProgressValue(KEY, JSON.stringify(d)); } catch (e) {}
   }
 
   window.SUMMARY_CUSTOM = {

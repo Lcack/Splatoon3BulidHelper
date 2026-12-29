@@ -52,8 +52,8 @@ async function test(p){
   const masked=async()=>{
     assert.deepEqual(await fields(),['password','password']);
     assert.equal(await p.getAttribute('#skEye','aria-pressed'),'false');
-    assert.ok(await p.evaluate(()=>[...document.querySelectorAll('.sk-field')].every(el=>
-      getComputedStyle(el,'::after').content.includes('********'))));
+    assert.ok(await p.evaluate(()=>['#skKey','#skH'].every(s=>
+      getComputedStyle($(s).closest('.sk-field'),'::after').content.includes('********'))));
   };
   await masked();
   await click('#skEye');
@@ -66,7 +66,10 @@ async function test(p){
   await nav('gearlib');
   await masked();
   assert.equal(await p.locator('.gear-xp').first().innerText(),'1234/2000');
-  await nav('calc-seed');await click('[data-smode=recover]');
+  await nav('calc-seed');await click('[data-stab=recover]');
+  assert.equal(await p.locator('.nav[data-view=calc-recover]').count(),0);
+  assert.ok(await p.locator('#csRow1').isHidden());
+  assert.ok(await p.locator('#csRecover').isVisible());
   await p.fill('#rcSearch','新备0');
   assert.equal(await p.locator('#rcGearList [role=option]').count(),1);
   await click('#rcGearList [data-key="head:新装备0"]');
@@ -170,7 +173,7 @@ async function test(p){
     await click('.map-stop[data-go="'+view+'"]');
     assert.equal(await p.getAttribute('.view.active','id'),'view-'+view);
     if(view==='settings')assert.deepEqual(await p.locator('#view-settings h3').allTextContents(),
-      ['观星数据','数据备份','对局经验','制作路线权重','主题 / Theme','SeedKey（自动计算新装备种子）','装备数量']);
+      ['观星数据','数据备份','GitHub 私有仓库同步','对局经验','制作路线权重','主题 / Theme','SeedKey（自动计算新装备种子）','装备数量']);
     if(view==='library'||view==='done'){
       assert.ok(await p.evaluate(()=>{
         const block=$('.view.active .bar'),button=block.querySelector('.filter-actions>button');

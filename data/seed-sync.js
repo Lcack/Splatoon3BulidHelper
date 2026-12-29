@@ -215,6 +215,9 @@
         step.ok=progress===step.x?1:0;
         delta=progress-previous;
       }
+      // 用实际勾选时间识别早于本次制作的经验快照，撤销时同步清除。
+      if(step.ok)step.completedAt=Date.now();
+      else delete step.completedAt;
       const next = {...gear,steps:gear.steps.slice()};
       next.steps[index] = step;
       result = sync(db,next,step,delta?delta>0:checked,index,delta);
@@ -293,6 +296,7 @@
       if (!g) { missing++; continue; }
       const i = g.steps.findIndex(s=>s.seedSync===id);
       const step = {...g.steps[i],ok:0,seedTrack:r.track||id};
+      delete step.completedAt;
       if(step.t==='seed')step.seedProgress=0;
       delete step.seedSync;
       if(!after.has(id))update(g,i,step,false);
@@ -314,6 +318,8 @@
       const {g,i,s} = matches[0];
       const done=r.type!=='seed'||r.count===s.x;
       const step={...s,ok:done?1:0,seedSync:id,seedTrack:r.track||id};
+      if(done && r.time)step.completedAt=r.time;
+      else delete step.completedAt;
       if(r.type==='seed')step.seedProgress=r.count;
       update(g,i,step,done);
     }

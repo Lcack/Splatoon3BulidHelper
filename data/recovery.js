@@ -54,6 +54,12 @@
     function clear(){out.replaceChildren(); count.textContent='';}
     function changeGear(c){
       selected=c;
+      root.dataset.gearKey=c?.key||'';
+      const picker=$('#csGear');
+      if(c&&picker&&picker.value!==c.key){
+        picker.value=c.key;
+        picker.dispatchEvent(new Event('change'));
+      }
       gear=c && D.load().gear[c.key];
       search.value=c?.name||'';
       $('#rcGearImg').innerHTML=c?.src?'<img src="'+esc(c.src)+'" alt="">':'<span class="cs-gearimg-ph">?</span>';

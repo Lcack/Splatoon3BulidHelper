@@ -89,7 +89,8 @@ async function checkCheaperCombos(p) {
     assert.deepEqual(await icons(pair),['SquidMove_Up',sub,sub,'Unknown']);
     await triple.hover();
     const tip=p.locator('.fl-alt-tip:visible');
-    assert.match(await tip.innerText(),/代价 3（原目标 11\.25）/);
+    assert.match(await tip.innerText(),/代价 3（原目标 12\.25）/);
+    assert.match(await row('五分割帽').locator('.fl-cost').getAttribute('title'),/首槽替换前自然抽取 1 × 0.25/);
     assert.deepEqual(await tip.locator('li span:nth-child(2)').allTextContents(),Array(3).fill('不喝饮料'));
     assert.deepEqual(await tip.locator('li b').allTextContents(),['+1','+2','+3']);
     const drink=row('露营帽').locator('.fl-better');
@@ -136,6 +137,21 @@ async function checkCheaperCombos(p) {
   await click('[data-addtodo]');
   assert.equal(await p.locator('#atAlternatives').count(),0);
   await click('#atClose');
+  // 预推进上限为零仍可在第一槽自然抽取后替换。
+  await p.evaluate(()=>{
+    const g={slot:'head',name:'样本',main:'MainInk_Save',subs:[null,null,null],brand:'B17',seed:31};
+    GEAR_DATA.save({gear:{'head:样本':g}});
+  });
+  await click('#flReset');
+  await click('[data-fc=sub0]');
+  for(let i=0;i<2;i++)await click('.inline-skillbar [data-isb=OpInkEffect_Reduction]');
+  await click('#flDrinks [data-clear]');
+  await click('label:has(#flLimitAdvance) .sl');
+  await p.fill('#flMaxAdvance','0');
+  await click('#flGo');
+  assert.equal(await p.locator('.fl-cost').innerText(),'8.25');
+  await click('.fl-name');
+  assert.match(await p.locator('.fl-detail:visible').innerText(),/从当前种子[\s\S]*不使用饮料券[\s\S]*碎片替换/);
 }
 
 async function checkFastest(page){
@@ -145,7 +161,7 @@ async function checkFastest(page){
     GEAR_DATA.save({gear:{'head:五分割帽':g,'head:样本':{...g,name:'样本',seed:0x16e1011c,subSlots:2}}});
     localStorage.removeItem('splat3_seed_ui');
     // 配置为旧评分，保留单件路线的精确种子与步骤回归样本。
-    localStorage.setItem('splat3_route_weights_v1',JSON.stringify({advance:1,draw:1,first:0,repeat:0,extra:0,fragments:5}));
+    localStorage.setItem('splat3_route_weights_v1',JSON.stringify({advance:1,draw:1,first:0,repeat:0,extra:0,fragments:5,replaceDraw:1}));
   });
   await page.reload();
   await click('[data-view=calc-seed]');
@@ -157,7 +173,7 @@ async function checkFastest(page){
   assert.equal(await page.locator('#csOptions input#csFastScan[type=number]').count(),1);
   assert.ok(await page.evaluate(()=>$('#csFastScan').getBoundingClientRect().bottom <
     $('#csFastChunks').closest('label').getBoundingClientRect().top));
-  assert.deepEqual(await page.locator('#csTabs .tab').evaluateAll(nodes=>nodes.map(n=>n.dataset.stab)),['list','timeline','fastest','plan']);
+  assert.deepEqual(await page.locator('#csTabs .tab').evaluateAll(nodes=>nodes.map(n=>n.dataset.stab)),['list','timeline','fastest','plan','recover']);
   assert.ok(await page.locator('#csDirection').isHidden());
   const best=n=>'[data-fast-size="'+n+'"] details:first-of-type';
   const positions=n=>page.locator(best(n)+' li b').allTextContents();
@@ -296,6 +312,97 @@ async function checkDrinkFilters(page){
   await card('样本4').locator('input[data-si="0"]').click();
   assert.equal(await group(4),'SubInk_Save');
   assert.equal(await page.locator('#libDrinkFilter [data-libdrink="multi"]').count(),0);
+}
+
+async function checkMatchSlots(page){
+  await page.evaluate(()=>{
+    const d='MainInk_Save',plain={t:'no_drink',g:d},roll={t:'drink',d,g:d};
+    const shirt={slot:'身',name:'3D针织衫 鲨鱼',plan:{subs:[d,d,d]},
+      steps:[{t:'seed',x:1,ok:1},plain,{t:'level',x:3},roll]};
+    const mask={slot:'头',name:'异界面具',plan:{subs:[d,d,'']},
+      steps:[{t:'seed',x:1},{t:'chunk',g:d},{...roll}]};
+    const db={gear:{'head:异界面具':{subs:[d,null,null],subSlots:3}}};
+    localStorage.setItem('splat3_exp_per_match','1000');
+    const levels=g=>DrinkPlan.summary([g],d,db).items[0].steps.map(v=>v.level).filter(Boolean).join();
+    if(levels({...shirt,steps:[plain,{t:'other',text:'练至即将升到 3 级'},roll]})!=='2,3' ||
+       levels({...shirt,steps:[{...plain,ok:1},{t:'chunk_replace'},roll,plain]})!=='2,3')
+      throw Error('slot inference');
+    showStatsDetail('身',DrinkPlan.summary([shirt],d,db),d,[shirt]);
+    if(DrinkPlan.summary([mask],d,db).drink!==6 || levels(mask)!=='2')throw Error('two-slot plan');
+  });
+  const detail=page.locator('#statsDetail');
+  assert.deepEqual(await detail.locator('.match-slot').allTextContents(),['第 2 槽','第 3 槽']);
+  assert.deepEqual(await detail.locator('.match-count').allTextContents(),['预练 7 + 升级 1 = 8 局','预练 13 = 13 局','升级 1 = 1 局']);
+  const size=page.viewportSize();
+  for(const width of [768,1024,1280]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await detail.locator('.match-step').evaluateAll(rows=>rows.every(row=>{
+      const css=getComputedStyle(row);
+      return parseFloat(css.paddingLeft)>=10 && parseFloat(css.paddingRight)>=10 && row.scrollWidth<=row.clientWidth;
+    })));
+  }
+  await page.setViewportSize(size);
+  await page.click('#statsClose');
+}
+
+async function checkExpansions(page){
+  const results=await page.evaluate(()=>{
+    localStorage.setItem('splat3_exp_per_match','1000');
+    const d='MainInk_Save',roll=()=>({t:'drink',g:d,d}),chunk={t:'chunk',g:d};
+    const plan=n=>({subs:Array(n).fill(d)});
+    const test=(n,steps,subSlots,subs=[],exp=0,lastImport=1)=>{
+      const g={name:'样本',slot:'头',plan:plan(n),steps};
+      const item={subs,subSlots,exp,lastImport};
+      DrinkPlan.ensureExpansion(g,item);
+      if(DrinkPlan.ensureExpansion(g,item))throw Error('duplicate expansion');
+      const lv=new Map(),counts=estimateBattles(g,item,lv);
+      return [steps.map(s=>s.text||s.t).join(','),[...counts.values()],[...lv.values()]];
+    };
+    const preview=CALC.routeSteps({gear:{subSlots:1},steps:Array.from({length:3},()=>({t:'draw',drink:d,skill:d}))},plan(3).subs);
+    const old=[chunk,{t:'level',x:3,d},roll()];
+    const done={...chunk,ok:1,completedAt:2000};
+    return [
+      test(3,preview,1),
+      test(3,[chunk,roll(),{t:'level',x:3},roll()],2),
+      test(2,[chunk,roll()],1,[d],27000),
+      test(2,old,2,[d]),
+      test(2,[done,roll()],3,[d],7765),
+      test(2,[done,roll()],3,[d],7765,3),
+      test(3,[{...roll(),ok:1},roll()],3,[d]),
+      test(2,[{t:'no_drink'},{t:'chunk_replace'},roll()],1),
+      test(2,[chunk,{t:'other',text:'扩槽'},roll()],1)
+    ];
+  });
+  assert.deepEqual(results,[
+    ['drink,扩充槽位至 3 槽,drink,drink',[2,6,10],[1,2,3]],
+    ['chunk,drink,扩充槽位至 3 槽,level,drink',[6,13,1],[1,2,3,3]],
+    ['chunk,扩充槽位至 2 槽,drink',[6],[1,2]],
+    ['chunk,level,drink',[5,1],[1,2,2]],
+    ['chunk,drink',[6],[1,2]],
+    ['chunk,drink',[1],[1,2]],
+    ['drink,drink',[10],[2,3]],
+    ['no_drink,chunk_replace,扩充槽位至 2 槽,drink',[2,6],[1,2]],
+    ['chunk,扩槽,drink',[6],[1,2]]
+  ]);
+  await page.evaluate(()=>{
+    const d='MainInk_Save';
+    GEAR_DATA.save({gear:{'head:样本':{name:'样本',slot:'head',subSlots:1,seed:31,brand:'B17',subs:[d],exp:27000}}});
+    GEARS=[{name:'样本',slot:'头',plan:{subs:[d,d]},steps:[{t:'chunk',g:d,ok:1},{t:'drink',d,g:d}]}];
+    saveStore();
+  });
+  await page.reload();
+  await page.click('[data-view=library]');
+  const expand=page.locator('#libGrid label.step').filter({hasText:'扩充槽位至 2 槽'});
+  assert.equal(await expand.count(),1);
+  await expand.locator('input').check();
+  await page.reload();
+  assert.deepEqual(await page.evaluate(()=>{
+    const g=GEARS[0],db=GEAR_DATA.load();
+    return [g.steps.map(s=>s.t),g.steps[1].ok,db.gear['head:样本'].seed,DrinkPlan.summary([g]).drink];
+  }),[['chunk','other','drink'],1,31,6]);
+  await page.click('[data-view=library]');
+  await expand.locator('input').uncheck();
+  assert.equal(await page.evaluate(()=>computeStepPlan(GEARS)[0].type),'other');
 }
 
 async function checkTicketPlan(page){
@@ -678,6 +785,8 @@ async function check(page) {
   await checkCheaperCombos(page);
   await checkFastest(page);
   await checkDrinkFilters(page);
+  await checkMatchSlots(page);
+  await checkExpansions(page);
   await checkTicketPlan(page);
   assert.deepEqual(errors, []);
 }

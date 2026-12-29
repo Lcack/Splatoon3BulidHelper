@@ -77,8 +77,8 @@
       return raw;
     } catch (e) { return empty(); }
   }
-  function save(db) { localStorage.setItem(KEY, JSON.stringify(db)); }
-  function clear() { localStorage.removeItem(KEY); }
+  function save(db) { saveProgressValue(KEY, JSON.stringify(db)); }
+  function clear() { saveProgressValue(KEY,null); }
 
   function keyOf(g) { return g.slot + ':' + g.name; }
 

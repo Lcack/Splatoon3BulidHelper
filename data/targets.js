@@ -144,7 +144,7 @@ const GearTargets=(()=>{
     return saved?.length?saved:[{name:'未分组',items:[]}];
   }
   function save(groups,refresh=true){
-    try{localStorage.setItem(key,JSON.stringify(groups));}
+    try{saveProgressValue(key,JSON.stringify(groups));}
     catch{alert('保存失败，请检查可用存储空间。');return false;}
     if(refresh&&S.view==='targets')render();
     return true;
@@ -256,7 +256,7 @@ const GearTargets=(()=>{
     const picks=assign(rows);
     return picks.map((r,i)=>({r,target:targets[i],options:r?rows[i].filter(x=>x.cost===r.cost):[],selected:!!r}));
   }
-  const pending=group=>group.items.filter(t=>!t.done&&!matching(t,'done').length&&!matching(t,'library').length);
+  const pending=group=>group.items.filter(t=>!t.done);
   function columns(body){
     return '<div class="target-cols">'+slots.map((slot,i)=>'<div class="target-col" data-part="'+slot+'"><h4>'+cn[i]+'</h4>'+body(slot)+'</div>').join('')+'</div>';
   }
@@ -276,7 +276,7 @@ const GearTargets=(()=>{
   function restore(group){
     const {weights,rows,limits}=group.solution;
     if(JSON.stringify(weights)!==JSON.stringify(RouteWeights.values)||
-       JSON.stringify(rows.map(x=>x.target))!==JSON.stringify(pending(group)))return;
+       JSON.stringify(group.solution.targets||rows.map(x=>x.target))!==JSON.stringify(pending(group)))return;
     const db=GEAR_DATA.load().gear,busy=occupied();
     const results=[];
     for(const row of rows){
@@ -367,9 +367,9 @@ const GearTargets=(()=>{
     const root=$('#view-targets'),groups=load();
     const limitsPanel=root.querySelector('.route-limits');
     root.innerHTML='<h2>待做技能组合</h2><div class="frow"><button class="primary" data-action="new">＋ 新建组合</button><button data-action="group">新建分组</button>'+
-      '<span class="hint">拖动组合可更换分组。已勾选或已有匹配装备的组合会跳过。</span></div>'+limitsHtml()+
+      '<span class="hint">拖动组合可更换分组。求解时仅跳过已勾选的组合。</span></div>'+limitsHtml()+
       groups.map(({name,items,fold={}},i)=>'<details class="target-panel" data-group-id="'+i+'" data-fold="group" '+(fold.group?'':'open')+'>'+
-        '<summary><b>'+esc(name)+' · '+items.length+'</b><span class="target-tools">'+
+        '<summary><b>'+esc(name)+'</b> <span class="hint">'+slots.map((s,j)=>cn[j]+' '+items.filter(t=>t.slot===s).length).join(' · ')+'</span><span class="target-tools">'+
         '<button data-action="rename">重命名</button>'+(items.length||groups.length===1?'':'<button data-action="remove">删除分组</button>')+
         '<button data-action="new">＋ 添加</button><button class="primary" data-action="solve">求解本组</button></span></summary>'+
         '<details data-fold="items" '+(fold.items?'':'open')+'><summary>待做技能组合</summary>'+
@@ -382,7 +382,7 @@ const GearTargets=(()=>{
     const panel=el=>el.closest('[data-group-id]');
     function display(box,group,rows,limits){
       const persist=()=>{
-        if(rows.length)group.solution=pack(rows,limits);
+        if(rows.length)group.solution={...pack(rows,limits),targets:pending(group)};
         else delete group.solution;
         return save(groups,false);
       };
