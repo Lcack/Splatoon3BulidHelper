@@ -30,9 +30,10 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
 body{display:flex;flex-direction:column;min-height:100vh;height:auto;overflow:visible}
 #app{display:flex;flex:1 1 auto;min-height:0;overflow:visible}
 .site-footer{flex:0 0 auto}
-aside{position:sticky;top:0;height:100vh;overflow:auto;
+aside{position:sticky;top:0;height:100vh;height:100svh;height:100dvh;overflow:auto;
   width:176px;flex:0 0 176px;background:var(--panel);border-right:1px solid var(--border);
   padding:16px 10px;display:flex;flex-direction:column;gap:6px}
+  aside{box-sizing:border-box;padding-bottom:calc(16px + env(safe-area-inset-bottom, 0px))}
 aside h1{font-size:14px;margin:0 6px 14px;color:var(--muted);font-weight:600;letter-spacing:.5px}
 .nav{padding:10px 12px;border-radius:8px;cursor:pointer;color:var(--muted);user-select:none}
 .nav:hover{background:var(--panel2);color:var(--text)}

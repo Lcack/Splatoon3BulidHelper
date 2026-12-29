@@ -158,17 +158,25 @@ const GearTargets=(()=>{
     dialog.id='targetEdit';dialog.className='work-dialog';
     let part=target.slot||slots.find((s,i)=>legal(a[0],i)),pos=0;
     dialog.innerHTML='<div class="gl-heading"><h2>'+(index<0?'添加待做技能组合':'编辑技能组合')+'</h2><form method="dialog"><button>关闭</button></form></div>'+
-      '<div class="frow"><label>分组 <select id="targetGroup">'+groupOptions(groups,group)+'</select></label><button id="targetNewGroup">新建分组</button>'+
+      '<div class="row"><label>分组 <select id="targetGroup">'+groupOptions(groups,group)+'</select></label>'+
       '<label>部位 <select id="targetSlot">'+slots.map((s,i)=>'<option value="'+s+'">'+cn[i]+'</option>').join('')+'</select></label></div>'+
       '<div id="targetCombo"></div><div id="targetOptions"></div><p class="hint">空格表示不限。小技能顺序不限。</p><button class="primary" id="targetSave">保存组合</button>';
     document.body.append(dialog);
+    const noteLabel = document.createElement('label');
+    noteLabel.textContent = '备注 ';
+    const noteInput = document.createElement('input');
+    noteInput.id = 'targetNote';
+    noteInput.type = 'text';
+    noteInput.value = target.note || '';
+    noteLabel.append(noteInput);
+    dialog.insertBefore(noteLabel, dialog.querySelector('.hint'));
     const select=$('#targetSlot'),groupSel=$('#targetGroup');
     function draw(){
       select.value=part;
       for(const o of select.options)o.disabled=!legal(a[0],slots.indexOf(o.value));
       $('#targetCombo').innerHTML=a.map((id,i)=>'<button class="sc '+(i?'small':'big')+(pos===i?' picked':'')+'" data-pos="'+i+'">'+C.skillIcon(id||'Unknown',32)+'</button>').join('');
-      const ids=['Unknown',...C.G.wheel,...(!pos?[...HEAD_ONLY,...BODY_ONLY,...FEET_ONLY].filter(id=>id!=='ExSkillDouble'):[])];
-      $('#targetOptions').innerHTML=ids.map(id=>'<button class="ghost" data-ability="'+id+'">'+C.skillIcon(id,26)+'</button>').join('');
+      const optionGroups = [['common', ['Unknown', ...C.G.wheel]], ...(!pos ? [['head', HEAD_ONLY], ['body', BODY_ONLY], ['feet', FEET_ONLY]] : [])];
+      $('#targetOptions').innerHTML = optionGroups.map(([name, ids]) => '<div class="target-option-group '+name+'">'+ids.filter(id => id !== 'ExSkillDouble').map(id => '<button class="ghost" data-ability="'+id+'">'+C.skillIcon(id,26)+'</button>').join('')+'</div>').join('');
     }
     select.onchange=()=>{part=select.value;};
     dialog.onclick=e=>{
@@ -181,17 +189,11 @@ const GearTargets=(()=>{
         pos=Math.min(3,pos+1);draw();
       }
     };
-    $('#targetNewGroup').onclick=()=>{
-      const name=prompt('分组名称')?.trim();
-      if(!name)return;
-      groups.push({name,items:[]});
-      groupSel.innerHTML=groupOptions(groups,groups.length-1);
-    };
     $('#targetSave').onclick=()=>{
       if(!a.some(Boolean)){alert('请至少选择一个技能');return;}
       if(index>=0)groups[group].items.splice(index,1);
       const to=+groupSel.value;
-      groups[to].items.splice(index>=0&&group===to?index:groups[to].items.length,0,{slot:part,main:a[0],subs:a.slice(1),done:!!target.done});
+      groups[to].items.splice(index>=0&&group===to?index:groups[to].items.length,0,{slot:part,main:a[0],subs:a.slice(1),done:!!target.done,note:noteInput.value});
       if(save(groups))dialog.close();
     };
     dialog.onclose=()=>dialog.remove();draw();dialog.showModal();
@@ -375,6 +377,7 @@ const GearTargets=(()=>{
         '<details data-fold="items" '+(fold.items?'':'open')+'><summary>待做技能组合</summary>'+
         columns(slot=>items.map((t,j)=>t.slot!==slot?'':'<div data-index="'+j+'" draggable="true" class="target-row'+(t.done?' checked':'')+'"><span title="拖动到其他分组">⠿</span>'+
           '<input type="checkbox" aria-label="已完成" data-done '+(t.done?'checked':'')+'>'+comboHtml(t.main,t.subs)+
+          (t.note ? '<span class="target-note">'+esc(t.note)+'</span>' : '')+
           badges(t,true)+'<span class="target-tools"><button data-action="find">检索</button><button data-action="edit">编辑</button><button data-action="delete">删除</button></span></div>').join(''))+
         '</details><details data-fold="results" '+(fold.results?'':'open')+'><summary>求解结果</summary>'+
         '<div class="target-preview"></div></details></details>').join('');

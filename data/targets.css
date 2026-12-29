@@ -126,3 +126,10 @@ button.gear-status:hover{background:var(--panel2);text-decoration:underline}
 html[data-theme="light"] .auto-item .fl-slots{color:#bc252e}
 @media(max-width:1000px){.target-cols{grid-template-columns:1fr}}
 @media(max-width:600px){.target-panel{padding:9px}.target-row .combo{gap:3px}.target-row button{padding:5px}.target-row [data-action=find]{margin-left:0}.target-result .work-gear{gap:4px}.target-panel>summary .target-tools{float:none;display:flex}}
+
+/* Pending-combination editor: keep ability groups distinct. */
+#targetEdit { width: min(760px, 95vw); }
+#targetOptions .target-option-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#targetOptions .common { flex-basis: 100%; }
+#targetOptions .body, #targetOptions .feet { border-left: 1px solid var(--border); padding-left: 8px; }
+.target-note { color: var(--muted); overflow-wrap: anywhere; }
