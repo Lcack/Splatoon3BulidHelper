@@ -479,6 +479,165 @@ async function checkTicketPlan(page){
   assert.equal(await stored(),db);
 }
 
+async function checkTicketPicks(page){
+  const click=s=>page.locator(s).first().click();
+  const pick=(key,value)=>click('[data-pick="'+key+'"][data-value="'+value+'"]');
+  const items=page.locator('.ticket-results tbody tr');
+  await page.evaluate(()=>{
+    const gear={},brand='B00';
+    function add(slot,name,drink,n,extra={}){
+      let seed=1;
+      while(CALC.rollSequence(seed,brand,drink,3).filter(x=>x.skill===drink).length!==n)seed++;
+      gear[slot+':'+name]={slot,name,brand,main:'ComeBack',subSlots:3,subs:[null,null,null],seed,...extra};
+    }
+    const m='MainInk_Save';
+    add('head','两同',m,2);
+    add('shoes','隐跳鞋',m,2,{main:'SuperJumpSign_Hide'});
+    add('head','三同',m,3);
+    add('clothes','游速衣','SquidMove_Up',3,{main:'ThermalInk'});
+    add('head','孔位不足',m,2,{subSlots:2});
+    add('head','已有技能',m,2,{subs:[m,null,null]});
+    add('head','主技能相同',m,2,{main:m});
+    add('head','已安排',m,2);
+    add('head','已做完',m,2);
+    GEAR_DATA.save({gear});
+    GEARS=[{slot:'头',name:'已安排',steps:[]}];DONE=[{slot:'头',name:'已做完',subs:[]}];rekey();
+  });
+  await click('[data-view=calc-filter]');await click('[data-filter-mode=ticket]');
+  assert.equal(await page.isChecked('#ticketChunks'),false);
+  assert.equal(await page.isVisible('#ticketChunkSlot'),false);
+  assert.equal(await page.inputValue('#ticketMaxDrinks'),'3');
+  assert.equal(await page.isChecked('#ticketAdjacent'),true);
+  assert.ok(await items.filter({hasText:'隐跳鞋'}).count());
+  const combo=page.locator('[data-ticket-group]').filter({hasText:/两同|孔位不足/}).first();
+  const more=combo.locator('[data-ticket-expand]');
+  assert.match(await more.innerText(),/还有 1 件/);
+  assert.equal(await combo.locator('tr').count(),1);
+  await more.click();
+  assert.equal(await combo.locator('tr').count(),2);
+  assert.match(await combo.innerText(),/两同/);
+  assert.match(await combo.innerText(),/仅2个小技能槽/);
+  await more.click();
+  assert.equal(await combo.locator('tr').count(),1);
+  assert.doesNotMatch(await page.innerText('#ticketTable'),/已有技能|主技能相同|已做完|已安排/);
+  assert.ok(await page.evaluate(()=>{
+    const stats=BuildTrends.ticketStats('MainInk_Save',2);
+    const rows=SENDOU_BUILDS.rows.map(x=>x[3]).filter(s=>(s.slice(3).match(/A/g)||[]).length%3===2);
+    const hits=rows.filter(s=>s.slice(0,3).includes('W')&&s.slice(3).includes('E')).length;
+    return stats.total===rows.length && stats.hits('SuperJumpSign_Hide','SquidMove_Up')===hits && hits>0;
+  }));
+  await pick('slot','head');assert.equal(await items.filter({hasText:'隐跳鞋'}).count(),0);
+  await pick('size',3);assert.match(await page.innerText('#ticketTable'),/三同/);
+  assert.equal(await page.isVisible('#ticketPairControl'),false);
+  await pick('slot','clothes');await pick('drink','SquidMove_Up');
+  assert.match(await page.innerText('#ticketTable'),/游速衣/);
+  await click('#ticketReset');await click('#ticketAdjacent');await page.fill('#ticketScan','3');
+  const checkRows=async order=>page.evaluate(order=>{
+    const rows=[...document.querySelectorAll('.ticket-results tbody tr')];
+    const values=rows.map(tr=>{
+      const td=tr.cells,n=Number(td[5].querySelector('small').textContent.split('/')[0].replaceAll(',',''));
+      const cost=+td[7].textContent;
+      return order==='rate'?n:order==='cost'?-cost:n/(1+cost);
+    });
+    return values.length>1 && values.every((x,i)=>!i||x<=values[i-1]);
+  },order);
+  assert.ok(await checkRows('score'));
+  for(const order of ['cost','rate']){await pick('sort',order);assert.ok(await checkRows(order));}
+  await page.fill('#ticketQuery','隐跳鞋');
+  const expected=await items.first().evaluate(tr=>[...tr.querySelectorAll('td:nth-child(n+3):nth-child(-n+5)')].map(td=>[
+    td.innerText.trim()==='喝'?'drink':'no_drink',td.querySelector('img').src.split('/').pop().replace('.png','')
+  ]));
+  const advance=Number(await items.first().locator('td').nth(6).innerText());
+  await click('[data-ticket-add]');
+  assert.equal(await items.count(),0);
+  const item=await page.evaluate(()=>JSON.parse(localStorage.getItem(STORE_KEY)).gears.at(-1));
+  assert.equal(item.name,'隐跳鞋');
+  assert.equal(item.plan.main,'SuperJumpSign_Hide');
+  assert.deepEqual(item.plan.subs,expected.map(s=>s[1]));
+  assert.equal(item.steps[0].t==='seed'?item.steps[0].x:0,advance);
+  assert.deepEqual(item.steps.slice(-3).map(s=>[s.t,s.g]),expected);
+  assert.ok(item.steps.every(s=>s.t!=='drink'||s.d==='MainInk_Save'));
+  await click('[data-filter-mode=target]');await click('[data-filter-mode=ticket]');
+  assert.equal(await page.inputValue('#ticketQuery'),'隐跳鞋');
+  assert.equal(await items.count(),0);
+  await page.evaluate(()=>{
+    const gear={};
+    for(const [name,seed,slots] of [['一槽替换',573,1],['两槽直装',1341,2],['旧版一槽',1341,1],
+      ['全槽替换',1,3],['连续三喝',20,3],['连排对照',2848,3]]){
+      gear['head:'+name]={name,seed,slot:'head',brand:'B00',main:'ComeBack',
+        subSlots:name==='旧版一槽'?undefined:slots,subs:Array(slots).fill(null)};
+    }
+    GEAR_DATA.save({gear});
+  });
+  await click('#ticketReset');await page.fill('#ticketScan','2');
+  await page.fill('#ticketQuery','连排对照');
+  const pair=()=>items.evaluateAll(rows=>rows.map(tr=>[...tr.querySelectorAll('.combo .small img')]
+    .map(img=>img.src.split('/').pop().replace('.png',''))).find(subs=>subs.includes('OpInkEffect_Reduction')));
+  const m='MainInk_Save';
+  assert.equal((await pair())[1],m);
+  await click('#ticketAdjacent');
+  assert.deepEqual(await pair(),[m,'OpInkEffect_Reduction',m]);
+  await click('#ticketReset');await pick('size',3);
+  await page.fill('#ticketQuery','连续三喝');
+  assert.equal(await items.count(),1);
+  await page.fill('#ticketMaxDrinks','2');assert.equal(await items.count(),0);
+  await page.fill('#ticketMaxDrinks','0');await click('#ticketChunks');
+  assert.equal(await page.inputValue('#ticketChunkSlot'),'first');
+  await page.fill('#ticketQuery','全槽替换');assert.equal(await items.count(),0);
+  for(const [name,expected] of [
+    ['一槽替换','no_drink,chunk_replace,other,no_drink,no_drink'],
+    ['两槽直装','chunk,no_drink,other,no_drink'],
+    ['旧版一槽','chunk,other,no_drink,no_drink']
+  ]){
+    await page.fill('#ticketQuery',name);
+    assert.equal(await items.count(),1);
+    assert.equal(await items.first().locator('td').count(),9);
+    assert.match(await items.first().innerText(),/碎片 ×10/);
+    assert.equal(await items.first().locator('.fl-slots').innerText(),name==='两槽直装'?'仅2个小技能槽':'仅1个小技能槽');
+    await click('[data-ticket-add]');
+    const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem(STORE_KEY)).gears.at(-1));
+    assert.deepEqual(saved.plan.subs,[m,m,m]);
+    assert.equal(saved.steps.map(s=>s.t).join(','),expected);
+    assert.equal(saved.steps.find(s=>s.t==='other').autoExpandTo,3);
+  }
+  await page.fill('#ticketQuery','全槽替换');await page.selectOption('#ticketChunkSlot','all');
+  assert.deepEqual(await items.locator('.ticket-chunk').allTextContents(),['碎片 ×10','碎片 ×20','碎片 ×30']);
+  assert.equal(await items.locator('.ticket-on').count(),0);
+  await click('#ticketReset');
+  assert.equal(await page.isChecked('#ticketChunks'),false);
+  assert.equal(await page.inputValue('#ticketMaxDrinks'),'3');
+  // 跨部位归为一组。加入备选时应保存备选自己的步骤，不能写成首行。
+  await page.evaluate(()=>{
+    const brand='B00',main='SquidMove_Up';
+    const gear={};
+    for(const [slot,name,seed] of [['shoes','备选鞋',1],['head','首选帽',1341],['clothes','备选衣',573]]){
+      gear[slot+':'+name]={slot,name,seed,brand,main,subSlots:3,subs:[null,null,null]};
+    }
+    GEAR_DATA.save({gear});
+    GEARS=[];DONE=[];rekey();
+  });
+  await click('#ticketReset');await pick('size',3);
+  await page.fill('#ticketMaxDrinks','0');await click('#ticketChunks');await page.selectOption('#ticketChunkSlot','all');
+  assert.equal(await items.count(),1);
+  assert.match(await items.first().innerText(),/首选帽[\s\S]*还有 2 件/);
+  await click('[data-ticket-expand]');
+  const costs=(await items.locator('td:nth-child(8)').allTextContents()).map(Number);
+  assert.equal(costs.length,3);
+  assert.deepEqual(costs,costs.slice().sort((a,b)=>a-b));
+  await items.filter({hasText:'备选衣'}).locator('[data-ticket-add]').click();
+  const selected=await page.evaluate(()=>JSON.parse(localStorage.getItem(STORE_KEY)).gears.at(-1));
+  assert.equal(selected.name,'备选衣');
+  assert.deepEqual(selected.steps.map(s=>s.t),['no_drink','chunk_replace','no_drink','no_drink']);
+  assert.equal(await items.count(),2);
+  assert.equal(await items.filter({hasText:'备选衣'}).count(),0);
+  await click('[data-ticket-expand]');
+  assert.match(await items.first().innerText(),/还有 1 件/);
+  await page.fill('#ticketQuery','备选鞋');
+  assert.equal(await items.count(),1);
+  assert.match(await items.first().innerText(),/备选鞋/);
+  assert.equal(await page.locator('[data-ticket-expand]').count(),0);
+}
+
 async function check(page) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -789,6 +948,42 @@ async function check(page) {
   await checkMatchSlots(page);
   await checkExpansions(page);
   await checkTicketPlan(page);
+  await checkTicketPicks(page);
+  await page.evaluate(()=>{
+    const a='MainInk_Save',b='SquidMove_Up',c='HumanMove_Up';
+    GEARS=[
+      {slot:'头',name:'甲',plan:{main:a,subs:[a,a,a]},steps:[]},
+      {slot:'头',name:'乙',plan:{main:b,subs:[a,b,b]},steps:[]},
+      {slot:'身',name:'丙',plan:{main:b,subs:[a,a,a]},steps:[]},
+      {slot:'脚',name:'丁',plan:{main:b,subs:[a,a,'']},steps:[]},
+      {slot:'身',name:'戊',plan:{main:b,subs:[a,b,c]},steps:[]}
+    ];
+    DONE=[{slot:'脚',name:'己',main:c,subs:[a,a]}];
+    rekey();
+  });
+  for(const [view,button] of [['library','#btnLibSummary'],['done','#btnSummary']]){
+    await visit(view);await click(button);
+    const summary=await page.evaluate(()=>{
+      const id=img=>img.src.split('/').pop().replace('.png','');
+      const order=[...document.querySelectorAll('#skillFilter .chip-row:first-child [data-skill]')].slice(1).map(x=>x.dataset.skill);
+      const icons=[...document.querySelectorAll('.sum-matrix .sum-skillcell img')].map(id);
+      const rows=[...document.querySelectorAll('.sum-pairs tbody tr')].map(r=>{
+        r.closest('details').open=true;
+        const cell=r.cells[0];
+        return [r.querySelector('.sum-gear').textContent,cell.querySelectorAll('.big').length,cell.querySelectorAll('.small').length,
+          cell.scrollWidth<=cell.clientWidth,...[...cell.querySelectorAll('img')].map(id)];
+      });
+      return {order,icons,rows};
+    });
+    assert.equal(summary.order.length,14);
+    assert.deepEqual(summary.icons,summary.order);
+    const a='MainInk_Save',b='SquidMove_Up',c='HumanMove_Up';
+    assert.deepEqual(summary.rows,[
+      ['乙',1,3,true,b,b,b,a],['丙',1,3,true,b,a,a,a],
+      ['己',1,3,true,c,a,a,'Unknown'],['丁',1,3,true,b,a,a,'Unknown'],['戊',1,3,true,b,a,b,c]
+    ]);
+    await click('#sumClose');
+  }
   assert.deepEqual(errors, []);
 }
 
@@ -798,7 +993,7 @@ async function check(page) {
     const page = await browser.newPage({ locale: 'zh-CN' });
     page.setDefaultTimeout(6000);
     await check(page);
-    console.log('设置页导入、装备图鉴、技能图标、槽数标记、备忘录、种子筛选及分部位局数检查通过');
+    console.log('设置页导入、装备图鉴、技能图标、装备汇总、备忘录、种子筛选、饮料券选装及分部位局数检查通过');
   } finally {
     await browser.close();
   }

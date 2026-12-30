@@ -1,24 +1,13 @@
-/* 已完成装备汇总：按技能组合形态分类，1.3 用部位矩阵，其余按技能组合成行 */
+/* 待完成与已完成装备汇总。通用技能与筛选栏共用 SUB_POOL。 */
 (function () {
   var SLOTS = ['头', '身', '脚'];
-  /* 可作副技能的 14 个技能（装备库里真实出现过的副技能池），顺序沿用筛选顺序 */
-  var SUB_POOL = [
-    'MainInk_Save', 'SubInk_Save', 'InkRecovery_Up', 'HumanMove_Up', 'SquidMove_Up',
-    'SpecialIncrease_Up', 'SpecialSpec_Up', 'RespawnSpecialGauge_Save', 'RespawnTime_Save',
-    'SubEffect_Reduction', 'SubSpec_Up', 'OpInkEffect_Reduction', 'Action_Up', 'JumpTime_Save'
-  ];
   var SLOT_EN = { '头': 'Head', '身': 'Body', '脚': 'Shoes' };
 
   function en() { return window.I18N && I18N.lang !== 'zh'; }
   function slotLabel(s) { return en() ? (SLOT_EN[s] || s) : s; }
 
-  /* 技能显示顺序：沿用筛选 chip 的 SKILLS 顺序 */
-  function skillOrder() {
-    var arr = (window.SKILLS || []).map(function (x) { return x[0]; });
-    return arr.length ? arr : Object.keys(window.GAME_DATA ? GAME_DATA.skills : {});
-  }
   function orderIndex(id) {
-    var i = skillOrder().indexOf(id);
+    var i = ALL_POOL.indexOf(id);
     return i < 0 ? 999 : i;
   }
   function skillIcon(id, size) {
@@ -40,11 +29,12 @@
 
   /* 分类：1.3 / 1.2 / 0.3 / 0.2 / other */
   function mainOf(g) {
+    if (g._state === 'todo' && g.plan) return g.plan.main || '';
     return g.main || (g.plan && g.plan.main) || '';
   }
   function subsOf(g) {
-    var raw = g.subs || (g.plan && g.plan.subs) || [];
-    return raw.filter(Boolean);
+    var raw = g._state === 'todo' && g.plan ? g.plan.subs : g.subs || (g.plan && g.plan.subs);
+    return (raw || []).filter(function (id) { return id && id !== 'Unknown'; });
   }
   function classify(g) {
     var main = mainOf(g);
@@ -105,7 +95,7 @@
       /* 同部位可能有多件，合并成数组而不是互相覆盖 */
       (rows[k][g.slot] = rows[k][g.slot] || []).push(g);
     });
-    var keys = Object.keys(rows).sort(function (a, b) { return orderIndex(a) - orderIndex(b); });
+    var keys = Object.keys(rows);
     var html = '<table class="sum-table sum-matrix"><colgroup><col class="col-skill">' +
       '<col><col><col></colgroup><thead><tr><th></th>' +
       SLOTS.map(function (s) { return '<th>' + slotLabel(s) + '</th>'; }).join('') + '</tr></thead><tbody>';
@@ -120,6 +110,14 @@
     return html + '</tbody></table>';
   }
 
+  function comboCell(row, kind) {
+    var p = row.primary, rest = row.secondary;
+    if (kind === '1.2') return comboHtml(p, [p, p, rest[0]]);
+    if (kind === '0.3') return comboHtml(rest[0], [p, p, p]);
+    if (kind === '0.2') return comboHtml(row.main, [p, p, rest[0]]);
+    return comboHtml(p, rest);
+  }
+
   function renderPairs(list, kind) {
     var hasCustom = window.SUMMARY_CUSTOM && SUMMARY_CUSTOM.customRows(kind).length;
     if (!list.length && !hasCustom) return '<div class="emptyhint">—</div>';
@@ -130,7 +128,9 @@
       var key = p.primary + '|' + p.secondary.slice().sort().join(',');
       var row = ov[key] || { primary: p.primary, secondary: p.secondary };
       var k2 = row.primary + '|' + (row.secondary || []).slice().sort().join(',');
-      (groups[k2] = groups[k2] || { primary: row.primary, secondary: row.secondary || [], items: [], key: key }).items.push(g);
+      // 0.2 旧的行编辑配置只描述小技能，显示时还要按实际主技能分行。
+      var main = kind === '0.2' ? mainOf(g) : '';
+      (groups[k2+'|'+main] ||= { primary: row.primary, secondary: row.secondary || [], main: main, items: [] }).items.push(g);
     });
     /* 纯自定义行（没有装备，只是占位标题） */
     if (window.SUMMARY_CUSTOM) {
@@ -150,27 +150,16 @@
         var d2 = orderIndex(sa[i]) - orderIndex(sb[i]);
         if (d2) return d2;
       }
-      return 0;
+      return orderIndex(A.main) - orderIndex(B.main);
     });
     var html = '<table class="sum-table sum-pairs"><colgroup><col class="col-skill">' +
       '<col><col><col></colgroup><thead><tr><th>' +
       (en() ? 'Abilities' : '技能组合') + '</th>' +
       SLOTS.map(function (s0) { return '<th>' + slotLabel(s0) + '</th>'; }).join('') +
       '</tr></thead><tbody>';
-    var primaryTag = kind === '1.2' ? '1.2' : kind === '0.3' ? '0.3' : kind === '0.2' ? '0.2' : '1.0';
-    var secondaryTag = kind === '0.3' ? '1.0' : '0.1';
     keys.forEach(function (k) {
       var G2 = groups[k];
-      var head = '<span class="sum-tag">' + primaryTag + '</span>' + skillIcon(G2.primary, 20);
-      if (G2.secondary.length) {
-        head += '<span class="sum-plus">+</span><span class="sum-tag">' + secondaryTag + '</span>';
-        G2.secondary.forEach(function (s) { head += skillIcon(s, 20); });
-      }
-      if (kind === '0.2') {
-        /* 这两类主技能是任意的，单列出来才看得出是哪一个 */
-        var mainSkill = G2.items.length ? mainOf(G2.items[0]) : '';
-        if (mainSkill) head += '<span class="sum-plus">+</span><span class="sum-tag">1.0</span>' + skillIcon(mainSkill, 20);
-      }
+      var head = comboCell(G2, kind);
       var bySlot = { '头': [], '身': [], '脚': [] };
       G2.items.forEach(function (g) { (bySlot[g.slot] = bySlot[g.slot] || []).push(g); });
       html += '<tr><td class="sum-skillcell">' + head + '</td>' +
@@ -184,8 +173,8 @@
 
   /* ---------- 行编辑面板 ---------- */
   function skillOptions(current, allowAll) {
-    var ids = allowAll ? skillOrder() : SUB_POOL;
-    return ids.map(function (id) {
+    var ids = allowAll ? ALL_POOL : SUB_POOL;
+    return '<option value="">?</option>' + ids.map(function (id) {
       var nm = (window.I18N && I18N.skill(id)) ||
         (window.GAME_DATA && GAME_DATA.skills[id] && GAME_DATA.skills[id].short) || id;
       return '<option value="' + id + '"' + (id === current ? ' selected' : '') + '>' + esc(nm) + '</option>';
@@ -274,8 +263,12 @@
           var key = r.dataset.key;
           var p = r.querySelector('[data-f="primary"]').value;
           var s2 = r.querySelector('[data-f="secondary"]').value;
-          if (!p) return;
-          if (window.SUMMARY_CUSTOM) SUMMARY_CUSTOM.setOverride(kind, key, { primary: p, secondary: s2 ? [s2] : [] });
+          var original = rows[r.dataset.idx];
+          if (!p || (p === original.primary && s2 === (original.secondary[0] || ''))) return;
+          // 编辑器只编辑第一格，不能在保存时丢掉 other 组合的其余小技能。
+          var rest = original.secondary.slice(1);
+          if (s2) rest.unshift(s2);
+          if (window.SUMMARY_CUSTOM) SUMMARY_CUSTOM.setOverride(kind, key, { primary: p, secondary: rest });
         });
         /* 自定义行：整体重写 */
         var customs2 = [];
@@ -299,8 +292,8 @@
   window.openGearSummary = function () {
     var old = document.getElementById('sumOverlay');
     if (old) old.remove();
-    var done = (window.getDoneList ? getDoneList() : []).map(function (g) { return (g._state = 'done', g); });
-    var pending = (window.getGearList ? getGearList() : []).map(function (g) { return (g._state = 'todo', g); });
+    var done = getDoneList().map(g => ({...g, _state:'done'}));
+    var pending = getGearList().map(g => ({...g, _state:'todo'}));
     var all = done.concat(pending);
     var buckets = { '1.3': [], '1.2': [], '0.3': [], '0.2': [], other: [] };
     all.forEach(function (g) { buckets[classify(g)].push(g); });

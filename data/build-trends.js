@@ -80,6 +80,32 @@
     const pos=b.weapons.indexOf(id);
     return pos>=0 && (state.players!=='top'||(b.top & (1<<pos)));
   }
+  // 与小技能集中排行共用拆分口径。主技能可重排，每套上传对相同组合只投一票。
+  const ticketCache=new Map();
+  function ticketStats(skill,size){
+    const key=skill+':'+size;
+    if(ticketCache.has(key))return ticketCache.get(key);
+    const index=keys.indexOf(skill);
+    const counts=new Map();
+    let total=0;
+    decoded??=D.rows.map(decode);
+    for(const b of decoded){
+      if(!supports(b,index,size))continue;
+      total++;
+      for(const main of new Set(b.mains)){
+        const id=keys[main];
+        if(!counts.has(id))counts.set(id,new Map());
+        const row=counts.get(id);
+        if(size===3)row.set(skill,(row.get(skill)||0)+1);
+        else b.counts.forEach((n,i)=>{
+          if(n && i!==index)row.set(keys[i],(row.get(keys[i])||0)+1);
+        });
+      }
+    }
+    const stats={total,hits:(main,third)=>counts.get(main)?.get(third||skill)||0};
+    ticketCache.set(key,stats);
+    return stats;
+  }
   function dataForFilters() {
     decoded??=D.rows.map(decode);
     const all=decoded.filter(b=>b.patch>=state.patch && (!state.mode || (b.mode & state.mode)) && matchesPlayer(b));
@@ -544,5 +570,5 @@
     root.querySelectorAll('[data-peer]').forEach(b=>b.onclick=()=>switchFilters({id:b.dataset.peer,skill:i}));
   }
   C.register('calc-trends',render);
-  window.BuildTrends={openStats};
+  window.BuildTrends={openStats,ticketStats};
 })();

@@ -247,6 +247,10 @@ details.todocol[open] summary:before{content:'▾ '}
 .sum-table thead th:first-child{min-width:96px}
 
 .sum-skillcell{white-space:nowrap;text-align:center;padding:6px 6px;overflow:hidden}
+.sum-pairs col.col-skill{width:166px}
+.sum-pairs .combo{justify-content:center;gap:6px;padding:0}
+.sum-pairs .sc.big{width:36px;height:36px;border-color:var(--accent)}
+.sum-pairs .sc.small{width:26px;height:26px}
 .sum-gears{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center}
 .sum-gear{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;justify-content:center;background:rgba(255,255,255,.04);
   border:1px solid var(--border);border-radius:8px;padding:3px 8px 3px 4px;font-size:12px}
@@ -445,6 +449,65 @@ html[lang="en"] .ba-rowlabel{min-width:46px;width:auto}
 .seg button{border:none;border-radius:0;background:var(--panel2);color:var(--muted);padding:6px 14px;font-size:12px}
 .seg button.on{background:var(--accent2);color:#fff}
 #flModes{margin-bottom:14px;vertical-align:top}
+#ticketPicker .grp{display:flex;gap:6px}
+#ticketPicker .frow>label:first-child{min-width:3em}
+#ticketPicker .ticket-field{display:inline-flex;align-items:center;gap:8px}
+#ticketPicker .chip{font-size:12px}
+#csFilter #ticketPicker .drinkrow .chip{padding-inline:6px}
+#csFilter #ticketPicker .drinkrow{gap:5px}
+#ticketPicker .seg button{padding-inline:10px}
+#ticketScan,#ticketMaxDrinks{width:72px}
+#ticketPicker .fl-toggles .ticket-field{padding-left:14px;border-left:1px solid var(--border)}
+#ticketPicker .sw input{width:100%;height:100%;inset:0;margin:0;z-index:1;cursor:pointer}
+#ticketPicker .sw input:focus-visible+.sl{outline:2px solid var(--accent);outline-offset:3px}
+#ticketQuery{width:182px}
+#ticketNotice,.ticket-results .ticket-on{color:var(--accent)}
+#ticketSummary{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;line-height:1.7}
+#ticketSummary details{margin-left:auto}
+#ticketSummary summary{cursor:pointer;color:var(--accent)}
+#ticketSummary details[open]{flex-basis:100%}
+.ticket-scroll{overflow-x:auto;container-type:inline-size}
+.ticket-results{min-width:710px;font-variant-numeric:tabular-nums}
+.ticket-results th,.ticket-results td{white-space:nowrap}
+#flOut .ticket-results :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(5)){text-align:center}
+.ticket-results tr:hover{background:var(--panel2)}
+.ticket-results small{display:block;color:var(--muted);margin-top:3px;font-size:11px}
+.ticket-results .ticket-chunk{color:var(--warn)}
+.ticket-gear{display:grid;grid-template-columns:38px auto;align-items:center;gap:9px;white-space:normal}
+.ticket-gear>div{grid-column:2}
+.ticket-gear small{white-space:nowrap;font-family:ui-monospace,monospace}
+.ticket-gear img{width:38px;height:38px;object-fit:contain;background:var(--panel2);border-radius:7px}
+.ticket-results .combo{gap:4px}
+.ticket-results .sc.big{width:34px;height:34px;border-color:var(--accent)}
+.ticket-results .sc.small{width:24px;height:24px}
+.ticket-results button{font-size:12px;padding:6px 9px}
+.ticket-name{display:grid;grid-template-columns:clamp(9em,13cqi,14em) max-content;align-items:center;column-gap:8px;overflow-wrap:anywhere}
+.ticket-results [data-ticket-expand]{color:var(--accent);font-size:12px;white-space:nowrap;padding:2px 7px;border-radius:12px}
+.ticket-results [data-ticket-expand]:hover{border-color:var(--accent)}
+.ticket-results tbody+tbody{border-top:1px solid var(--border)}
+.ticket-results tbody tr+tr{background:color-mix(in srgb,var(--accent) 5%,var(--panel))}
+.ticket-results tbody tr+tr td:first-child{box-shadow:inset 3px 0 var(--accent);padding-left:16px}
+#ticketMore{display:block;margin:12px auto}
+@container (max-width:1000px){
+  .ticket-results :is(th,td){padding:6px 3px}
+  .ticket-results tbody tr+tr td:first-child{padding-left:8px}
+  .ticket-name{column-gap:5px}
+  .ticket-results [data-ticket-expand]{padding-inline:4px}
+  .ticket-results [data-ticket-add]{padding-inline:5px}
+  .ticket-results .combo{gap:2px}
+  .ticket-results .sc.big{width:28px;height:28px}
+  .ticket-results .sc.small{width:21px;height:21px}
+  .ticket-results td .skico{max-width:18px;max-height:18px}
+  .ticket-gear{grid-template-columns:29px auto;gap:5px}
+  .ticket-gear img{width:29px;height:29px}
+}
+@container (max-width:810px){
+  .ticket-name{grid-template-columns:8em max-content}
+  .ticket-results :is(th,td){padding-inline:2px}
+  .ticket-results [data-ticket-expand]{font-size:11px}
+  .ticket-results td small{font-size:10px}
+  .ticket-results td .skico{max-width:16px;max-height:16px}
+}
 .objdot{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
   border-radius:50%;background:var(--panel2);border:1px solid var(--border);font-size:11px;
   color:var(--accent);margin-right:5px;vertical-align:-5px}
@@ -744,8 +807,8 @@ html:lang(en) .fl-name{grid-template-columns:20px clamp(10em,13vw,15em) 3em max-
 .fl-name .calc-ap{margin:0;white-space:nowrap}
 .fl-badges{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
 .fl-name .calc-rate{white-space:nowrap}
-.fl-name .fl-slots{color:#ff8086;border-color:currentColor;background:rgba(235,58,67,.09)}
-html[data-theme="light"] .fl-name .fl-slots{color:#bc252e}
+.fl-slots{color:#ff8086;border-color:currentColor;background:rgba(235,58,67,.09);white-space:nowrap}
+html[data-theme="light"] .fl-slots{color:#bc252e}
 .fl-better{justify-self:end;display:inline-flex;align-items:center;white-space:nowrap;color:var(--ok);
  border:1px solid currentColor;border-radius:999px;padding:2px 5px 2px 8px;font-size:11px}
 .fl-better .combo{gap:2px;padding:0;pointer-events:none}
@@ -1573,9 +1636,8 @@ function renderSkillChips(el, set, name){
   const row1 = document.createElement('div');
   row1.className = 'chip-row';
   row1.innerHTML = mk('Unknown', en ? 'Unknown' : '未知');
-  SKILLS.forEach(([id, cn, short]) => {
-    if (id === 'Unknown' || MAIN_ONLY.includes(id)) return;
-    row1.insertAdjacentHTML('beforeend', mk(id, short));
+  SUB_POOL.forEach(id => {
+    row1.insertAdjacentHTML('beforeend', mk(id, SK[id].short));
   });
   el.appendChild(row1);
 
@@ -3036,10 +3098,10 @@ if(window.GEAR_DATA && DrinkPlan.refreshExpansions(GEAR_DATA.load())){saveStore(
 <script src="data/seedkey.js"></script>
 <script src="data/skill-picker.js?v=1"></script>
 <script src="data/summary-custom.js?v=2"></script>
-<script src="data/summary.js?v=1"></script>
-<script src="data/calc.js?v=47"></script>
+<script src="data/summary.js?v=2"></script>
+<script src="data/calc.js?v=51"></script>
 <script src="data/sendou-builds.js?v=20261222-all"></script>
-<script src="data/build-trends.js?v=6"></script>
+<script src="data/build-trends.js?v=7"></script>
 <script src="data/seed-sync.js?v=10"></script>
 <script src="data/composition.js?v=5"></script>
 <script src="data/settings.js?v=11"></script>

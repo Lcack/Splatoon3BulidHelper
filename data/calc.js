@@ -1123,7 +1123,10 @@
         return pre?[{t:'level',x:slot,d:pre.d||'',ok:0,ticketEdit:pre.ticketEdit},st]:[st];
       });
     }
-    DrinkPlan.ensureExpansion({steps:stepList,plan:{subs},freshStart:true},g);
+    // 旧存档可能只有按孔位保存的 subs 数组，与筛选结果的槽数标签保持一致。
+    const slots=g.subSlots??g.subs?.length;
+    DrinkPlan.ensureExpansion({steps:stepList,plan:{subs},freshStart:true},
+      g.subSlots==null && slots>0 ? {...g,subSlots:slots} : g);
     return stepList;
   }
 
@@ -1619,6 +1622,12 @@
     return parts.filter(([,n])=>n).map(([label,n,price])=>label+' '+n+' × '+price).join(' + ')+' = '+r.cost;
   }
 
+  // 每次升级的代价，单位为千分之一，避免重复使用饮料时累积浮点误差。
+  function rollCost(weights,drink,fresh,paidCount){
+    const ticket=drink ? (fresh ? (paidCount?weights.extra:weights.first) : weights.repeat) : 0;
+    return Math.round(weights.draw*1000)+Math.round(ticket*1000);
+  }
+
   /* 在允许的饮料券集合里逐槽搜索路线（每步可以换不同的券） */
   const DIFFERENT = '*'; // 无序搜索中的一类目标，结果和存档只使用真实技能 ID。
   // 路线以清洗后的空槽开始。碎片按当时保留的同技能数计费，替换不推进种子。
@@ -1665,6 +1674,8 @@
       }
       const choices=fixedOrder ? [target[i]] : groups;
       function fill(group,skill,next,price,amount,d) {
+        // 只在饮料券选装要求连排时约束最终安装的技能，替换前的抽取不占另一格。
+        if(i===1 && shared?.adjacent && installed[0]===shared.adjacent && skill!==shared.adjacent)return;
         remaining[group]--;
         installed.push(skill);
         visit(i+1,next,adv,cost+price,fragments+amount,drinks+(d?1:0),chunks+(amount?1:0));
@@ -1693,7 +1704,7 @@
         const hit=fixedOrder ? group===target[i] : remaining[group]>0;
         if (!hit && !mayReplace) continue;
         const fresh=d&&!paid.has(d);
-        const price=drawCost+(d?Math.round(1000*(fresh?(paid.size?weights.extra:weights.first):weights.repeat)):0);
+        const price=rollCost(weights,d,fresh,paid.size);
         // 首槽自然抽取后立即替换只收一次专用抽取费，仍按抽取结果推进种子。
         const replacePrice=i===0 && !d ? replaceDrawCost : price;
         const canKeep=hit && future+price<=limit;
@@ -1855,7 +1866,11 @@
       main: null, subs: [null, null, null], drinks: G.wheel.slice(),
       allowChunks: true, anySlot: false, excludeDone: true, excludeTodo: true, fixedOrder: false, slots: [] };
   }
-  var filters = { target: newFilterState(false), quick: newFilterState(true) };
+  function newTicketFilter(){
+    return {drink:'MainInk_Save',size:2,slots:[],maxDrinks:3,maxAdvance:0,allowChunks:false,
+      anySlot:false,adjacent:true,sort:'score',query:'',limit:30};
+  }
+  var filters = { target: newFilterState(false), quick: newFilterState(true), ticket:newTicketFilter() };
   var filterState = filters.target;
 
   function quickTargets(skills, circles) {
@@ -2006,9 +2021,256 @@
     });
   }
 
+  function ticketEligible(g,f){
+    return g.seed!=null && g.brand && g.main && g.main!=='Unknown' && g.main!==f.drink &&
+      !(g.subs||[]).some(x=>x && x!=='Unknown') &&
+      (!f.slots.length||f.slots.includes(g.slot)) && !isTodoGear(g) && !isDoneGear(g);
+  }
+  function ticketRoutes(g,f,stats){
+    const routes=[], drink=f.drink, chunks=f.allowChunks && (f.anySlot?'all':true);
+    const shared={rolls:new Map(),fest:GEAR_DATA.isFest(g),maxDrinks:f.maxDrinks};
+    const drinks=f.maxDrinks?[drink]:[];
+    const thirds=f.size===3?[drink]:G.wheel.filter(k=>k!==drink);
+    for(const third of thirds){
+      const target=[drink,drink,third];
+      const solve=()=>searchRoute(g.seed,g.brand,target,chunks,f.maxAdvance,drinks,false,[],shared);
+      shared.adjacent=null;
+      let r=solve();
+      if(!r)continue;
+      let subs=resultingSkills(r.steps);
+      if(f.size===2 && f.adjacent && subs[1]!==drink){
+        shared.adjacent=drink;
+        r=solve()||r;
+        subs=resultingSkills(r.steps);
+      }
+      const buildCount=stats.hits(g.main,third);
+      routes.push({...r,gear:g,targetSubs:subs,split:subs[1]!==drink,buildCount,score:buildCount/(1+r.cost)});
+    }
+    return routes;
+  }
+
+  // 抽取和紧接的碎片替换属于同一槽。表格显示实际喝法和替换前后的技能。
+  function ticketCells(r){
+    const cells=[],unit=GEAR_DATA.isFest(r.gear)?3:10;
+    for(const s of r.steps){
+      if(s.t==='chunk_replace')cells.at(-1).replace=s.skill;
+      else cells.push({...s});
+    }
+    return cells.map((s,i)=>{
+      const installed=r.targetSubs[i];
+      const amount=unit*(1+r.targetSubs.slice(0,i).filter(k=>k===installed).length);
+      const chunk=s.t==='chunk'||s.replace;
+      const action=s.t==='chunk'?'':s.drink?lang('喝','Drink'):lang('不喝','None');
+      return '<td>'+skillIcon(s.skill,22)+(s.replace?' → '+skillIcon(s.replace,22):'')+
+        (action?'<small class="'+(s.drink?'ticket-on':'')+'">'+action+'</small>':'')+
+        (chunk?'<small class="ticket-chunk">'+lang('碎片','Chunks')+' ×'+amount+'</small>':'')+'</td>';
+    }).join('');
+  }
+
+  function renderTicketFilter(el){
+    const f=filters.ticket;
+    function pick(key,value,label,on=f[key]===value){
+      return '<button type="button" data-pick="'+key+'" data-value="'+value+'" aria-pressed="'+on+
+        '" class="'+(key==='drink'||key==='slot'?'chip ':'')+(on?'on':'')+'">'+label+'</button>';
+    }
+    function segment(key,labels){
+      return '<div class="seg">'+labels.map(([v,label])=>pick(key,v,label)).join('')+'</div>';
+    }
+    function toggle(id,label,checked){
+      return '<label class="switchline"><span class="sw"><input type="checkbox" role="switch" id="'+id+'"'+
+        (checked?' checked':'')+'><span class="sl"></span></span>'+label+'</label>';
+    }
+    el.innerHTML=filterModes()+'<div class="bar col" id="ticketPicker">'+
+      '<div class="frow fl-options"><label>'+lang('饮料券','Ticket')+'</label><div class="drinkrow">'+
+        G.wheel.map(k=>pick('drink',k,skillIcon(k,18)+esc(english()?I18N.skill(k)||skillName(k):skillName(k)))).join('')+'</div></div>'+
+      '<div class="frow"><label>'+lang('部位','Slot')+'</label><div class="grp">'+
+        pick('slot','',lang('全部','All'),!f.slots.length)+Object.keys(storedSlot).map(s=>pick('slot',s,slotCn(s),f.slots.includes(s))).join('')+'</div>'+
+        '<div class="ticket-field"><label>'+lang('组合','Combo')+'</label>'+segment('size',[[2,'0.2'],[3,'0.3']])+'</div>'+
+        '<span id="ticketPairControl"'+(f.size===3?' hidden':'')+'>'+
+        toggle('ticketAdjacent',lang('0.2 + 0.1 连排优先','Prefer adjacent pairs'),f.adjacent)+'</span></div>'+
+      '<div class="frow fl-toggles"><div class="fl-chunk-controls">'+
+        toggle('ticketChunks',lang('允许使用碎片','Allow chunks'),f.allowChunks)+
+        '<select id="ticketChunkSlot" aria-label="'+lang('碎片槽位','Chunk slots')+'"'+(f.allowChunks?'':' hidden')+'>'+
+        '<option value="first">'+lang('仅首槽','First only')+'</option><option value="all"'+(f.anySlot?' selected':'')+'>'+
+        lang('全部槽位','All slots')+'</option></select></div>'+
+        '<div class="ticket-field"><label for="ticketScan">'+lang('最多更新种子次数','Max advances')+'</label>'+
+        '<input id="ticketScan" type="number" required min="0" max="30" step="1" value="'+f.maxAdvance+'"></div>'+
+        '<div class="ticket-field"><label for="ticketMaxDrinks">'+lang('最大使用饮料券次数','Max drink rolls')+'</label>'+
+        '<input id="ticketMaxDrinks" type="number" required min="0" max="3" step="1" value="'+f.maxDrinks+'"></div></div>'+
+      '<div class="frow"><label>'+lang('排序','Sort')+'</label>'+segment('sort',[
+        ['score',lang('综合','Balanced')],['rate',lang('出现率优先','Popularity')],['cost',lang('代价优先','Cost')]])+
+        '<input id="ticketQuery" type="search" placeholder="'+lang('搜索装备名或技能','Gear or ability')+'" value="'+esc(f.query)+'">'+
+        '<button id="ticketReset" class="ghost">'+lang('重置条件','Reset')+'</button>'+
+        '<span id="ticketNotice" role="status"></span></div></div>'+
+      '<div id="flOut"><div id="ticketSummary" class="calc-note"></div><div id="ticketTable"></div></div>';
+    bindFilterModes();
+    const output=$('#ticketTable'),notice=$('#ticketNotice');
+    if(!window.BuildTrends?.ticketStats || !window.SENDOU_BUILDS?.rows){
+      output.textContent=lang('热门配装数据未加载，请刷新后重试。','Build data unavailable. Reload and retry.');
+      return;
+    }
+    let pool=[],stats,shown;
+    const expanded=new Set();
+    function groupRows(rows){
+      const groups=new Map();
+      for(const r of rows){
+        // 组合不分部位和小技能顺序。只排序副本，制作步骤始终使用各自实际槽序。
+        const key=[r.gear.main,...r.targetSubs.slice().sort()].join('|');
+        if(!groups.has(key))groups.set(key,{key,items:[]});
+        groups.get(key).items.push(r);
+      }
+      const pairOrder=(a,b)=>f.size===2 && f.adjacent ? Number(a.split)-Number(b.split) : 0;
+      const ties=(a,b)=>compareRoutes(a,b)||a.gear.name.localeCompare(b.gear.name,'zh');
+      for(const group of groups.values()){
+        group.items.sort((a,b)=>a.cost-b.cost||pairOrder(a,b)||ties(a,b));
+      }
+      return [...groups.values()].sort(({items:[a]},{items:[b]})=>pairOrder(a,b)
+        ||(f.sort==='cost'?a.cost-b.cost:f.sort==='rate'?b.buildCount-a.buildCount:b.score-a.score)
+        ||b.buildCount-a.buildCount||ties(a,b));
+    }
+    function moreLabel(count,open){
+      return (open?lang('收起','Collapse'):lang('还有 '+count+' 件',count+' more'))+(open?' ▴':' ▾');
+    }
+    function ticketRow(group,i){
+      const r=group.items[i],g=r.gear,file=gearFileOf(g.slot,g.name);
+      const rate=!stats.total?'—':r.buildCount && r.buildCount*1000<stats.total?'&lt;0.1%':(100*r.buildCount/stats.total).toFixed(1)+'%';
+      const more=group.items.length-1,open=expanded.has(group.key);
+      const toggle=!i && more?'<button type="button" class="ghost" data-ticket-expand aria-expanded="'+open+'">'+moreLabel(more,open)+'</button>':'';
+      return '<tr><td><div class="ticket-gear">'+(file?'<img src="'+esc(img(file))+'" alt="">':'')+
+            '<div><div class="ticket-name">'+esc(gearDisplayName(g.name))+toggle+'</div><small>'+slotCn(g.slot)+' · 0x'+(g.seed>>>0).toString(16).padStart(8,'0')+' '+subSlotBadge(g)+'</small></div></div></td>'+
+        '<td>'+comboHtml(g.main,r.targetSubs)+'</td>'+ticketCells(r)+
+        '<td><b>'+rate+'</b><small>'+r.buildCount.toLocaleString('en-US')+' / '+stats.total.toLocaleString('en-US')+'</small></td><td>'+r.advance+'</td>'+
+        '<td class="fl-cost" title="'+esc(routeCostTitle(r))+'">'+r.cost+'</td>'+
+        '<td><button class="primary" data-ticket-add="'+i+'">'+lang('加入待完成','Add to pending')+'</button></td></tr>';
+    }
+    function alternatives(group){
+      return group.items.slice(1).map((_,i)=>ticketRow(group,i+1)).join('');
+    }
+    function calculate(){
+      stats=BuildTrends.ticketStats(f.drink,f.size);
+      const db=GEAR_DATA.load();
+      pool=db?GEAR_DATA.list(db).filter(g=>ticketEligible(g,f)).flatMap(g=>ticketRoutes(g,f,stats)):[];
+      display();
+    }
+    function display(){
+      const invalid=$('#ticketPicker input[type=number]:invalid');
+      if(invalid){
+        output.replaceChildren();
+        $('#ticketSummary').textContent=lang('请输入 0 至 '+invalid.max+' 的整数。','Enter an integer from 0 to '+invalid.max+'.');
+        return;
+      }
+      const q=f.query.trim().toLowerCase();
+      const rows=pool.filter(r=>!q||[gearDisplayName(r.gear.name),...[r.gear.main,...r.targetSubs].flatMap(k=>[skillName(k),skillFullName(k)])]
+        .join(' ').toLowerCase().includes(q));
+      const groups=groupRows(rows);
+      shown=groups.slice(0,f.limit);
+      const count=new Set(rows.map(r=>r.gear.slot+':'+r.gear.name)).size;
+      const total=stats.total.toLocaleString('en-US');
+      $('#ticketSummary').innerHTML='<b>'+lang(groups.length+' 种组合 · '+count+' 件装备 · '+rows.length+' 条路线',groups.length+' combos · '+count+' items · '+rows.length+' routes')+'</b>　'+
+        lang('仅看空槽装备，排除待完成和已完成。','Empty slots only, excluding pending and completed gear.')+
+        '<details><summary>'+lang('排序与统计口径','How ranking works')+'</summary>'+
+        lang('同一组合按制作代价从低到高展开，小技能顺序和部位不影响分组。连排优先只影响单件路线选择和组间排序。饮料券次数按喝饮料获得技能的次数计算。',
+          'Matching abilities are grouped across slots and sub orders, cheapest first. Pair preference affects individual routes and group ranking. Drink limits count rolls.')+'<br>'+
+        lang('热门配装中符合 0.'+f.size+' 的 '+total+' 套为基数。整套小技能先凑三同再凑两同，统计同时具有该主技能'+(f.size===2?'和另一格小技能':'')+'的套数，不要求在同一件装备上。',
+          'Based on '+total+' builds with the selected triple or remaining pair after triples. The main and any extra sub may appear anywhere in the build.')+'<br>'+
+        lang('综合分 = 出现率 ÷（1 + 制作代价）。代价沿用设置中的路线权重。','Score = frequency / (1 + cost). Costs use your route weights.')+'</details>';
+      if(!rows.length){
+        output.innerHTML='<div class="emptyhint">'+lang('没有符合条件的路线。可调整部位、饮料或种子更新次数。','No routes. Try changing the slot, drink or advances.')+'</div>';
+        return;
+      }
+      output.innerHTML='<div class="ticket-scroll"><table class="calc-table ticket-results"><thead><tr>'+
+        [lang('装备','Gear'),lang('技能组合','Abilities'),lang('第一槽','Slot 1'),lang('第二槽','Slot 2'),lang('第三槽','Slot 3'),
+         lang('出现率','Frequency'),lang('需更新','Advance'),lang('代价','Cost'),lang('操作','Action')].map(s=>'<th>'+s+'</th>').join('')+
+        '</tr></thead>'+shown.map((group,i)=>'<tbody data-ticket-group="'+i+'">'+ticketRow(group,0)+
+          (expanded.has(group.key)?alternatives(group):'')+'</tbody>').join('')+'</table></div>'+
+        (shown.length<groups.length?'<button id="ticketMore" class="ghost">'+lang('显示更多组合','More combos')+'</button>':'');
+    }
+    $('#ticketPicker').onclick=e=>{
+      const btn=e.target.closest('button[data-pick]');
+      if(!btn)return;
+      const {pick:key,value}=btn.dataset;
+      if(key==='slot'){
+        f.slots=!value?[]:f.slots.includes(value)?f.slots.filter(k=>k!==value):f.slots.concat(value);
+        if(f.slots.length===3)f.slots=[];
+      }else f[key]=key==='size'?+value:value;
+      $('#ticketPairControl').hidden=f.size!==2;
+      f.limit=30;
+      $$('#ticketPicker [data-pick="'+key+'"]').forEach(b=>{
+        const v=b.dataset.value,on=key==='slot'?(v?f.slots.includes(v):!f.slots.length):String(f[key])===v;
+        b.classList.toggle('on',on);
+        b.setAttribute('aria-pressed',on);
+      });
+      notice.textContent='';
+      if(key==='sort')display();else calculate();
+    };
+    function updateOptions(){
+      $('#ticketChunkSlot').hidden=!$('#ticketChunks').checked;
+      if($('#ticketPicker input[type=number]:invalid')){display();return;}
+      Object.assign(f,{maxAdvance:$('#ticketScan').valueAsNumber,maxDrinks:$('#ticketMaxDrinks').valueAsNumber,
+        allowChunks:$('#ticketChunks').checked,anySlot:$('#ticketChunkSlot').value==='all',
+        adjacent:$('#ticketAdjacent').checked,limit:30});
+      notice.textContent='';
+      calculate();
+    }
+    $('#ticketScan').oninput=$('#ticketMaxDrinks').oninput=updateOptions;
+    $('#ticketChunks').onchange=$('#ticketChunkSlot').onchange=$('#ticketAdjacent').onchange=updateOptions;
+    $('#ticketQuery').oninput=e=>{f.query=e.target.value;f.limit=30;display();};
+    $('#ticketReset').onclick=()=>{filterState=filters.ticket=newTicketFilter();renderFilter();};
+    output.onclick=e=>{
+      if(e.target.closest('#ticketMore')){f.limit+=30;display();return;}
+      const body=e.target.closest('[data-ticket-group]');
+      if(!body)return;
+      const group=shown[+body.dataset.ticketGroup];
+      const toggle=e.target.closest('[data-ticket-expand]');
+      if(toggle){
+        const open=!expanded.has(group.key);
+        if(open){
+          expanded.add(group.key);
+          body.insertAdjacentHTML('beforeend',alternatives(group));
+        }else{
+          expanded.delete(group.key);
+          while(body.rows.length>1)body.deleteRow(-1);
+        }
+        toggle.setAttribute('aria-expanded',open);
+        toggle.textContent=moreLabel(group.items.length-1,open);
+        return;
+      }
+      const btn=e.target.closest('[data-ticket-add]');
+      if(!btn)return;
+      const r=group.items[+btn.dataset.ticketAdd],g=r.gear;
+      try{
+        const current=GEAR_DATA.load()?.gear[g.slot+':'+g.name];
+        if(!current||!ticketEligible(current,f)||(current.subSlots??current.subs?.length)!==(g.subSlots??g.subs?.length))
+          throw Error(lang('装备状态已改变，已刷新候选。','Gear changed. Refreshed results.'));
+        addRoutes([r]);
+        notice.textContent=lang('已加入待完成 · ','Added · ')+gearDisplayName(g.name);
+      }catch(err){notice.textContent=err.message;}
+      calculate();
+    };
+    calculate();
+  }
+
+  function filterModes(){
+    return '<div class="seg" id="flModes" role="group" aria-label="'+lang('筛选方式','Filter mode')+'">'+
+      [['target',lang('指定技能组合','Specific combo')],['quick',lang('最快技能组合','Fastest combo')],
+       ['ticket',lang('饮料券选装','Ticket picks')]].map(([key,label])=>{
+        const on=filters[key]===filterState;
+        return '<button type="button" class="'+(on?'on':'')+'" aria-pressed="'+on+'" data-filter-mode="'+key+'">'+label+'</button>';
+      }).join('')+'</div>';
+  }
+  function bindFilterModes(){
+    $$('#flModes button').forEach(button=>button.onclick=()=>{
+      filterState=filters[button.dataset.filterMode];
+      renderFilter();
+    });
+  }
   function renderFilter() {
     var el = $('#csFilter');
     if (!el) return;
+    if(filterState===filters.ticket){
+      if(seedMode==='filter')renderTicketFilter(el);
+      return;
+    }
     function options(skills){
       const key=skills?'Skills':'Drinks';
       return '<div class="frow fl-options"><label>'+ (skills?'小技能':'饮料券') +'</label><div class="drinkrow" id="fl'+key+'">'+
@@ -2029,10 +2291,7 @@
 
     var quick = filterState.quick;
     var en = window.I18N && I18N.lang !== 'zh';
-    el.innerHTML =
-      '<div class="seg" id="flModes" role="group" aria-label="' + lang('筛选方式','Filter mode') + '">' +
-      '<button type="button" class="' + (quick ? '' : 'on') + '" aria-pressed="' + !quick + '" data-filter-mode="target">指定技能组合</button>' +
-      '<button type="button" class="' + (quick ? 'on' : '') + '" aria-pressed="' + quick + '" data-filter-mode="quick">最快技能组合</button></div>' +
+    el.innerHTML = filterModes() +
       '<div class="bar col">' +
       (quick ?
         '<div class="frow"><label>目标组合</label><div class="circles" id="flPattern">'+
@@ -2078,12 +2337,7 @@
           : '默认搜索 30 次推进内的路线。饮料券使用次数按喝饮料获得技能的次数计算。') + '</div>' : '') +
       '</div><div id="flOut"></div>';
 
-    $$('#flModes button').forEach(function (button) {
-      button.onclick = function () {
-        filterState = filters[button.dataset.filterMode];
-        renderFilter();
-      };
-    });
+    bindFilterModes();
     function clearResults() {
       filterState.lastHtml = '';
       filterState.lastShown = [];
